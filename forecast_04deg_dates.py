@@ -53,6 +53,9 @@ of the netCDF file's one chunk per lead day, read one after another.
 resolve and plot_s2s_04deg_.py look in the archive too (the zarr store, else a
 not yet converted .nc), so a date CHC no longer has can still be (re)run.
 
+CHC's files are read over FTP, as CHC asks of download scripts: an https://data.chc.ucsb.edu/
+FORECAST_04DEG_URL is read from the same path on ftp://ftp.chc.ucsb.edu/ (chc_url).
+
 Env vars: FORECAST_04DEG_URL (resolve, archive; not public, never printed), MAIN_PATH
 (keep-published), FORECAST_04DEG_ARCHIVE (default gs://sheerwater-datalake/ecmwf-0_4/forecast)
 """
@@ -111,24 +114,108 @@ DEKADAL_04DEG_DATA = [
 ]
 
 
+_masked = set()
+
+
+def chc_url(url=None):
+    """
+    FORECAST_04DEG_URL (or url) as the address CHC's files are read from: CHC's FTP
+    server. CHC asks download scripts to use FTP rather than HTTPS, so an
+    https://data.chc.ucsb.edu/<path> address becomes ftp://ftp.chc.ucsb.edu/<path>.
+    Anonymous FTP's root is data.chc.ucsb.edu's root: the /pub/org/chc/ prefix of CHC's
+    instructions answers 550 there, so it is dropped when the secret already holds it.
+    Any other address is returned as it is. '' when unset.
+
+    The address is private and the repo's Actions logs are public. GitHub masks only
+    the secret's own value, not this rewritten one, so in Actions the address and its
+    path are masked too.
+    """
+    url = (os.environ.get("FORECAST_04DEG_URL", "") if url is None else url).strip().rstrip('/')
+    url = re.sub(r'^https?://data\.chc\.ucsb\.edu/', 'ftp://ftp.chc.ucsb.edu/', url)
+    url = re.sub(r'^ftp://ftp\.chc\.ucsb\.edu/pub/org/chc/', 'ftp://ftp.chc.ucsb.edu/', url)
+    if url and os.environ.get("GITHUB_ACTIONS") == "true" and url not in _masked:
+        from urllib.parse import urlparse
+        for value in (url, urlparse(url).path):
+            if len(value) > 1:
+                print(f"::add-mask::{value}", flush=True)
+        _masked.add(url)
+    return url
+
+
+def _ftp_connect(url):
+    """(logged-in ftplib.FTP, path) for an ftp:// url; anonymous unless the url has a user."""
+    import ftplib
+    import socket
+    from urllib.parse import urlparse, unquote
+    u = urlparse(url)
+    ftp = ftplib.FTP(timeout=60)
+    ftp.connect(u.hostname, u.port or 21)
+    # the control connection sits idle through a ~2 GB transfer; keepalives stop NATs and
+    # firewalls dropping it before the server's closing reply
+    ftp.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for opt, value in (('TCP_KEEPIDLE', 60), ('TCP_KEEPINTVL', 30), ('TCP_KEEPCNT', 5)):
+        if hasattr(socket, opt):
+            ftp.sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), value)
+    ftp.login(unquote(u.username or 'anonymous'), unquote(u.password or ''))
+    return ftp, unquote(u.path)
+
+
+def _ftp_close(ftp):
+    import ftplib
+    try:
+        ftp.quit()
+    except ftplib.all_errors:
+        ftp.close()
+
+
 def list_chc_inits(url, months):
     """
-    {init datetime: file url} of the 0.4 degree forecasts on CHC's server in the
-    given month folders ('01'..'12'; the server keeps one folder per month).
-    A month that can't be listed is left out.
+    ({init datetime: file url}, months that couldn't be listed) of the 0.4 degree
+    forecasts on CHC's server in the given month folders ('01'..'12'; the server keeps
+    one folder per month). A month that can't be listed is left out of the first and
+    named in the second; a month folder that isn't there (yet, or any more) is simply
+    empty.
     """
+    pattern = r'pr_IFS-SUBS-0\.4_(\d{8})\.daily\.nc'
+    available, unlisted = {}, []
+    months = sorted(set(months))
+    if url.startswith('ftp://'):
+        import ftplib
+        try:
+            ftp, path = _ftp_connect(url)
+        except ftplib.all_errors as e:
+            print(f"Could not connect to CHC's FTP server ({type(e).__name__})", file=sys.stderr)
+            return available, months
+        try:
+            for month in months:
+                try:
+                    names = ftp.nlst(f'{path}/{month}')
+                except ftplib.error_perm:  # 550: no such folder
+                    continue
+                except ftplib.all_errors as e:
+                    print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
+                    unlisted.append(month)
+                    continue
+                for name in names:
+                    match = re.fullmatch(pattern, name.rsplit('/', 1)[-1])
+                    if match:
+                        available[datetime.strptime(match.group(1), '%Y%m%d')] = f'{url}/{month}/{match.group(0)}'
+        finally:
+            _ftp_close(ftp)
+        return available, unlisted
+
     import requests
-    available = {}
-    for month in sorted(set(months)):
+    for month in months:
         link = f'{url}/{month}/'
         try:
             html = requests.get(link, timeout=30).text
         except requests.RequestException as e:
             print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
+            unlisted.append(month)
             continue
-        for f in re.findall(r'href="(pr_IFS-SUBS-0\.4_(\d{8})\.daily\.nc)"', html):
+        for f in re.findall(rf'href="({pattern})"', html):
             available[datetime.strptime(f[1], '%Y%m%d')] = link + f[0]
-    return available
+    return available, unlisted
 
 
 def archive_path(init, suffix='zarr'):
@@ -219,9 +306,9 @@ def available_inits(first, last):
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     archived = list_archived_inits(first, last)
     found = {}
-    url = os.environ.get("FORECAST_04DEG_URL", "").strip().rstrip('/')
+    url = chc_url()
     if url:
-        found.update(list_chc_inits(url, {d.strftime('%m') for d in days}))
+        found.update(list_chc_inits(url, {d.strftime('%m') for d in days})[0])
     else:
         print("FORECAST_04DEG_URL is not set: only the archive is looked in", file=sys.stderr)
     for d, where in archived.items():
@@ -322,13 +409,58 @@ def verify_zarr(fs, dest, local, nc_path):
                 raise IOError(f"archived zarr's {coord} differs from the CHC file's")
 
 
-def _download_chc(src, local, attempts=6):
+def download_chc(src, local, attempts=6):
     """
-    Stream CHC's file at src to local, checking its size against CHC's. CHC's server
-    sometimes drops the connection partway through the ~2 GB file or answers with a
-    passing 5xx, so a failed attempt is retried (with a growing pause) and resumes from
-    the bytes already written through a Range request when the server honours it.
+    Download CHC's file at src (ftp://, or http(s)://) to local, checking its size
+    against CHC's. CHC's server sometimes drops the connection partway through the
+    ~2 GB file, so a failed attempt is retried (with a growing pause) and resumes from
+    the bytes already written. Only an error's type is printed: its text could hold
+    CHC's (private) address.
     """
+    if src.startswith('ftp://'):
+        _download_chc_ftp(src, local, attempts)
+    else:
+        _download_chc_http(src, local, attempts)
+
+
+def _download_chc_ftp(src, local, attempts):
+    """
+    download_chc over FTP: SIZE for the size, REST to resume a partial file. The file is
+    complete once it has SIZE bytes, also when the server's closing reply to RETR is lost
+    (a timeout on the control connection after the data has all arrived).
+    """
+    import ftplib
+    size = None
+    for attempt in range(1, attempts + 1):
+        try:
+            ftp, path = _ftp_connect(src)
+            try:
+                ftp.voidcmd('TYPE I')
+                size = ftp.size(path)
+                have = os.path.getsize(local) if os.path.exists(local) else 0
+                if have > size:  # not a partial copy of this file: start over
+                    have = 0
+                if have < size:
+                    with open(local, 'ab' if have else 'wb') as f:
+                        ftp.retrbinary(f'RETR {path}', f.write, blocksize=2**20, rest=have or None)
+            finally:
+                _ftp_close(ftp)
+            if os.path.getsize(local) == size:
+                return
+            raise IOError(f"downloaded {os.path.getsize(local)} bytes, CHC has {size}")
+        except ftplib.error_perm:  # 5xx reply, e.g. 550 no such file: retrying won't help
+            raise
+        except ftplib.all_errors as e:  # includes OSError (timeouts, resets) and IOError
+            if size is not None and os.path.exists(local) and os.path.getsize(local) == size:
+                return
+            if attempt == attempts:
+                raise
+            print(f"  download attempt {attempt} failed ({type(e).__name__}), retrying", file=sys.stderr)
+            time.sleep(min(30 * attempt, 120))
+
+
+def _download_chc_http(src, local, attempts):
+    """download_chc over HTTP(S), resuming through a Range request when the server honours it."""
     import requests
     size = None
     for attempt in range(1, attempts + 1):
@@ -362,20 +494,55 @@ def _download_chc(src, local, attempts=6):
             time.sleep(min(30 * attempt, 120))
 
 
+def _archive_nc(fs, nc_path, dest):
+    """Convert the CHC file at nc_path to zarr in a temporary folder next to it, upload it to dest
+    (gs:// path) with its root zarr.json last, and check the upload against the file."""
+    with tempfile.TemporaryDirectory(prefix='archive04deg_zarr_', dir=os.path.dirname(os.path.abspath(nc_path))) as tmp:
+        zarr_path = os.path.join(tmp, 'store.zarr')
+        nc_to_zarr(nc_path, zarr_path)
+        upload_zarr(fs, zarr_path, dest)
+        verify_zarr(fs, dest, zarr_path, nc_path)
+
+
+def archive_downloaded(init, nc_path):
+    """
+    Archive a CHC file that is already downloaded (plot_s2s_04deg_.py downloads the whole
+    file from CHC's FTP server anyway, so it archives it right away instead of the
+    archive job downloading it a second time). Nothing is done when init's zarr store is
+    already complete. Never raises: a failure is printed and the archive job retries the
+    init from CHC later. Returns True when the store is in the archive afterwards.
+    """
+    tick = time.monotonic()
+    dest = archive_path(init)
+    try:
+        fs = archive_fs()
+        if zarr_complete(fs, dest):
+            return True
+        _archive_nc(fs, nc_path, dest)
+        print(f"{init:%Y-%m-%d}: archived as {dest} ({(time.monotonic() - tick) / 60:.1f} min)")
+        return True
+    except Exception as e:
+        # the file is CHC's, so only the type: the text could hold CHC's (private) address
+        print(f"{init:%Y-%m-%d}: archiving failed ({type(e).__name__}); the archive job will retry it",
+              file=sys.stderr)
+        return False
+
+
 def archive(dates=None, budget_minutes=None, delete_nc=False):
     """
     Archive CHC files as zarr stores and convert archived .nc files (see the module
     docstring). Each file is downloaded to a temporary folder, converted, uploaded with
     its root zarr.json last and checked against the file. Returns the number of failures.
     """
-    url = os.environ.get("FORECAST_04DEG_URL", "").strip().rstrip('/')
+    url = chc_url()
     today = datetime.now(timezone.utc)
     months = {today.strftime('%m'), (today - timedelta(days=35)).strftime('%m')}
     wanted = [datetime.strptime(d, '%Y-%m-%d') for d in dates] if dates else None
     if wanted:
         months |= {d.strftime('%m') for d in wanted}
+    unlisted = []
     if url:
-        on_chc = list_chc_inits(url, months)
+        on_chc, unlisted = list_chc_inits(url, months)
     else:
         print("FORECAST_04DEG_URL is not set: only archived .nc files are converted", file=sys.stderr)
         on_chc = {}
@@ -405,7 +572,12 @@ def archive(dates=None, budget_minutes=None, delete_nc=False):
             if d not in sources and d not in listing:
                 print(f"{d:%Y-%m-%d}: not on CHC's server (any more) nor archived", file=sys.stderr)
     if not sources:
-        print("Everything on CHC's server is archived as zarr")
+        if unlisted:
+            print(f"Nothing to archive from the months of CHC's server that could be listed; month(s) "
+                  f"{', '.join(unlisted)} could not be, so files there may still be missing from the archive",
+                  file=sys.stderr)
+        else:
+            print("Everything on CHC's server is archived as zarr")
 
     started = time.monotonic()
     failures = 0
@@ -420,14 +592,11 @@ def archive(dates=None, budget_minutes=None, delete_nc=False):
                 nc_path = os.path.join(tmp, f'pr_IFS-SUBS-0.4_{init:%Y%m%d}.daily.nc')
                 if kind == 'chc':
                     print(f"{init:%Y-%m-%d}: downloading from CHC")
-                    _download_chc(src, nc_path)
+                    download_chc(src, nc_path)
                 else:
                     print(f"{init:%Y-%m-%d}: downloading {src}")
                     fs.get(src.removeprefix('gs://'), nc_path)
-                zarr_path = os.path.join(tmp, 'store.zarr')
-                nc_to_zarr(nc_path, zarr_path)
-                upload_zarr(fs, zarr_path, dest)
-                verify_zarr(fs, dest, zarr_path, nc_path)
+                _archive_nc(fs, nc_path, dest)
             print(f"{init:%Y-%m-%d}: archived as {dest} ({(time.monotonic() - tick) / 60:.1f} min)")
             if delete_nc and kind == 'nc':
                 fs.rm(src.removeprefix('gs://'))

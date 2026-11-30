@@ -52,7 +52,7 @@ import xarray as xr
 import get_ECMWF_functions as gef
 import efi_sot
 import build_mclimate_0p4
-from forecast_04deg_dates import available_inits, archive_fs, open_archived_zarr
+from forecast_04deg_dates import available_inits, archive_fs, open_archived_zarr, chc_url, download_chc, archive_downloaded
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -87,7 +87,7 @@ PUBLIC_PLOTS=['efi_sot_precip.png','*th_percentile_exedance.png','anomaly_from_*
 
 #-----precip extended range, 0.4 degrees----------------------------------------------------------------------------#
 # the address is not public, so it is never printed either
-CHC_URL=os.environ.get("FORECAST_04DEG_URL","").strip().rstrip('/')
+CHC_URL=chc_url()
 # an init older than this many days before DATE_STR is not plotted as DATE_STR's forecast
 MAX_INIT_LAG_DAYS=3
 
@@ -112,23 +112,33 @@ def download_04deg_precip(url,init_str):
     dataset the rest of the pipeline works with (same layout as
     ECMWF_s2s_precip_<date>.zarr). The file carries daily totals in mm with
     integer day steps, step i being the rain falling in the 24h starting at
-    init + i days, and no time coords. "#mode=bytes" has netCDF read it over
-    HTTP range requests, so only the chunks covering the cut-out are fetched.
-    An archived zarr store (gs://...zarr) is read lazily the same way, with all its
-    chunks fetched concurrently. An archived .nc from before the archive switched to
-    zarr is downloaded whole to private_data/ first, and deleted again once the
-    cut-out is read.
+    init + i days, and no time coords. An archived zarr store (gs://...zarr) is read
+    lazily, only the chunks covering the cut-out, fetched concurrently. A file on
+    CHC's FTP server (CHC asks scripts to use FTP, which has no range reads: see
+    forecast_04deg_dates.chc_url) or an archived .nc from before the archive switched
+    to zarr is downloaded whole (~2.2 GB) to private_data/ first, and deleted again
+    once the cut-out is read; a download that fails partway is resumed by the next
+    attempt. A file from CHC is also archived as a zarr store before it is deleted
+    (forecast_04deg_dates.archive_downloaded), so the archive job doesn't download it
+    a second time; that takes a few minutes and never fails the plots.
+    An http(s) url is still read over HTTP range requests ("#mode=bytes").
     """
     if url.endswith('.zarr'):
         return cut_out_04deg_precip(open_archived_zarr(url),init_str)
-    if url.startswith('gs://'):
+    if url.startswith(('gs://','ftp://')):
         local=f'{prefix}/private_data/forecast_04deg/{os.path.basename(url)}'
         os.makedirs(os.path.dirname(local),exist_ok=True)
-        archive_fs().get(url,local)
+        if url.startswith('gs://'):
+            archive_fs().get(url,local)
+        else:
+            download_chc(url,local)
         try:
             # the cut-out is loaded before the file is closed
             with xr.open_dataset(local,engine="netcdf4") as raw:
-                return cut_out_04deg_precip(raw,init_str)
+                data=cut_out_04deg_precip(raw,init_str)
+            if url.startswith('ftp://'):
+                archive_downloaded(datetime.strptime(init_str,'%Y-%m-%d'),local)
+            return data
         finally:
             os.remove(local)
     return cut_out_04deg_precip(xr.open_dataset(url+"#mode=bytes",engine="netcdf4"),init_str)
@@ -171,7 +181,7 @@ else:
         print(f"No 0.4 degree forecast initialized on {date_str}, using the {init_str} one")
     # CHC's address is not printed; the archive's is
     print(f"Downloading the {init_str} forecast" + (f" from {url}" if url.startswith('gs://') else ""))
-    # the range requests to CHC's server get reset now and then
+    # CHC's server drops connections now and then
     for attempt in range(1,4):
         try:
             data=download_04deg_precip(url,init_str)

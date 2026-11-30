@@ -268,7 +268,10 @@ jobs:
       # date), so their outputs go under that date's folders. The hindcasts are
       # read from the private gs://sheerwater-datalake/ecmwf-0_4 store with the
       # credentials of "Auth to Google Cloud" above, so the service account
-      # needs read access to that bucket.
+      # needs read access to that bucket. The forecast comes over CHC's FTP server
+      # (CHC's request), which has no partial reads: the whole ~2.2 GB file is
+      # downloaded, cut out, archived as a zarr store in that same data lake (write
+      # access too) and deleted. The archive-04deg job below catches up on the rest.
       - name: Generate 0.4 degree precip plots
         continue-on-error: true
         working-directory: main_repo
@@ -861,16 +864,23 @@ jobs:
             main_repo/prompts/*.txt
             main_repo/s2s_briefing_*.pptx
 
-  # CHC keeps each 0.4 degree forecast file for only a couple of weeks: keep the
+  # CHC keeps each 0.4 degree forecast file for only a limited time: keep the
   # global files in the private Sheerwater data lake (licensed ECMWF data, never
   # anywhere public) so later reruns and other regions still have them. They are
   # stored as zarr stores chunked over all lead days (~2.1 GB each), which regional
   # reads fetch concurrently; .nc files archived before the switch are converted too.
-  # A job of its own, next to the pipeline rather than in it: a run converts until
-  # --budget-minutes is used up (newest first) and leaves the rest for the next run,
-  # and a failure here never holds up the plots or the email. The service account
-  # needs write access to gs://sheerwater-datalake/ecmwf-0_4/forecast/.
+  # The run's own 0.4 degree forecast is archived by "Generate 0.4 degree precip
+  # plots" (plot_s2s_04deg_.py downloads the whole file from CHC's FTP server anyway
+  # and archives it before deleting it). This job catches up on the rest: inits a run
+  # missed or failed to archive. It waits for the download job so it finds the run's
+  # forecast archived instead of downloading it from CHC a second time, and runs
+  # (also when that job failed) next to build-matrix and the email, so it never holds
+  # them up. A run converts until --budget-minutes is used up (newest first) and leaves
+  # the rest for the next run. The service account needs write access to
+  # gs://sheerwater-datalake/ecmwf-0_4/forecast/.
   archive-04deg:
+    needs: download
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 200
     continue-on-error: true
