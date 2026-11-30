@@ -899,6 +899,58 @@ jobs:
         env:
           FORECAST_04DEG_URL: ${{ secrets.FORECAST_04DEG_URL }}
 
+  # Daily IMERG Late rainfall on the 1.5 degree grid, 15S-15N, in the public
+  # gs://${BUCKET}/imerg/ (read by the precip-mjo-filter skill in chc-skills):
+  # pull the yearly files, append the days that are complete on dynamical.org
+  # (imerg_archive.py; about two days behind the run) and push the changed files
+  # back. Date-independent and idempotent: a missed day is picked up by the next
+  # run. A job of its own because one day costs up to ~1 GB of download (30-day
+  # chunks): nothing waits for it, and a failure never holds up the plots or the
+  # email (it still shows as a failed step in the Daily Run Monitor).
+  imerg-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      BUCKET: africa-forecasting-data
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install dynamical_catalog icechunk numpy pandas xarray zarr netCDF4
+
+      - name: Auth to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "projects/730596460290/locations/global/workloadIdentityPools/alec-rhiza-github/providers/rhiza-github"
+          service_account: "alec-github-action@rhiza-shared.iam.gserviceaccount.com"
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Pull IMERG archive from GCS
+        id: imerg_pull
+        run: |
+          mkdir -p imerg_obs
+          gcloud storage rsync "gs://${BUCKET}/imerg" imerg_obs
+
+      - name: Top up IMERG archive
+        run: python imerg_archive.py
+
+      # always(): a partly topped-up archive is still worth saving (each
+      # yearly file is written atomically); no deletes, so nothing is lost
+      - name: Push IMERG archive to GCS
+        if: ${{ always() && steps.imerg_pull.outcome == 'success' }}
+        run: gcloud storage rsync imerg_obs "gs://${BUCKET}/imerg" --exclude='.*\.tmp$'
+
   build-matrix:
     needs: download
     runs-on: ubuntu-latest
