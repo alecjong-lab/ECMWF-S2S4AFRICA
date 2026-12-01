@@ -190,9 +190,9 @@ def list_chc_inits(url, months):
             for month in months:
                 try:
                     names = ftp.nlst(f'{path}/{month}')
-                except ftplib.error_perm:  # 550: no such folder
-                    continue
                 except ftplib.all_errors as e:
+                    if isinstance(e, ftplib.error_perm) and str(e).startswith('550'):  # no such folder
+                        continue
                     print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
                     unlisted.append(month)
                     continue
@@ -208,7 +208,11 @@ def list_chc_inits(url, months):
     for month in months:
         link = f'{url}/{month}/'
         try:
-            html = requests.get(link, timeout=30).text
+            r = requests.get(link, timeout=30)
+            if r.status_code == 404:  # no such folder
+                continue
+            r.raise_for_status()
+            html = r.text
         except requests.RequestException as e:
             print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
             unlisted.append(month)
@@ -532,11 +536,13 @@ def archive(dates=None, budget_minutes=None, delete_nc=False):
     """
     Archive CHC files as zarr stores and convert archived .nc files (see the module
     docstring). Each file is downloaded to a temporary folder, converted, uploaded with
-    its root zarr.json last and checked against the file. Returns the number of failures.
+    its root zarr.json last and checked against the file. Returns the number of failures:
+    files that couldn't be archived and months of CHC's server that couldn't be listed.
     """
     url = chc_url()
     today = datetime.now(timezone.utc)
-    months = {today.strftime('%m'), (today - timedelta(days=35)).strftime('%m')}
+    # last month from its last day: a fixed number of days back skips it early in the month
+    months = {today.strftime('%m'), (today.replace(day=1) - timedelta(days=1)).strftime('%m')}
     wanted = [datetime.strptime(d, '%Y-%m-%d') for d in dates] if dates else None
     if wanted:
         months |= {d.strftime('%m') for d in wanted}
@@ -580,7 +586,7 @@ def archive(dates=None, budget_minutes=None, delete_nc=False):
             print("Everything on CHC's server is archived as zarr")
 
     started = time.monotonic()
-    failures = 0
+    failures = len(unlisted)
     for init, (kind, src) in sorted(sources.items(), reverse=True):  # newest first: CHC drops the oldest
         if budget_minutes is not None and time.monotonic() - started > budget_minutes * 60:
             print(f"Time budget of {budget_minutes} min used up: {init:%Y-%m-%d} and older are left for the next run")
