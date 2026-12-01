@@ -300,7 +300,17 @@ groups = [
     (q_u_file, f"ECMWF_s2s_q_u_{date_str}", edit_request_q_u),
 ]
 
+# Optional comma-separated store names to leave out, e.g. "sst,tcw,q_u" (the part
+# between ECMWF_s2s_ and the date). Unset downloads everything.
+skip_stores = {s.strip() for s in os.environ.get("SKIP_STORES", "").split(",") if s.strip()}
+unknown_stores = skip_stores - {g[1][len("ECMWF_s2s_"):-len(f"_{date_str}")] for g in groups}
+if unknown_stores:
+    print(f"::warning::SKIP_STORES has unknown store name(s): {', '.join(sorted(unknown_stores))}")
+
 for filename, zarr_name, edit_request in groups:
+    if zarr_name[len("ECMWF_s2s_"):-len(f"_{date_str}")] in skip_stores:
+        print(f"Skipping {zarr_name} (SKIP_STORES)")
+        continue
     gef.ensure_group_zarr(
         date_str, path, BUCKET,
         filename, zarr_name,

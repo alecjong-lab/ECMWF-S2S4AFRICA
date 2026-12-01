@@ -79,41 +79,38 @@ jobs:
           print(f"Run date {run.isoformat()}; ECMWF model date {ecmwf.isoformat()}")
           PY
 
-      - name: Run download script (dynamical.org)
-        id: download_primary
-        uses: nick-fields/retry@v3
-        continue-on-error: true
-        env:
-          BOUNDING_BOX: "22.5,-21,-34.5,55.5"
-          DATE_STR: ${{ steps.dates.outputs.ecmwf_date }}
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          # `|| exit 1` stops bash from exec'ing python directly: a signal
-          # death (OOM kill, native crash) then becomes exit 1 instead of a
-          # null code, which nick-fields/retry reports as success and which
-          # would skip the CDS/ECDS fallback below.
-          command: |
-            cd main_repo
-            python download_s2s.py || exit 1
+      # Disabled December 2026: dynamical.org does not have the ECMWF date yet when
+      # this runs (~03:01 UTC), so it only timed out before the CDS/ECDS download.
+      # - name: Run download script (dynamical.org)
+      #   id: download_primary
+      #   uses: nick-fields/retry@v3
+      #   continue-on-error: true
+      #   env:
+      #     BOUNDING_BOX: "22.5,-21,-34.5,55.5"
+      #     DATE_STR: ${{ steps.dates.outputs.ecmwf_date }}
+      #   with:
+      #     timeout_minutes: 5
+      #     max_attempts: 3
+      #     # `|| exit 1` stops bash from exec'ing python directly: a signal
+      #     # death (OOM kill, native crash) then becomes exit 1 instead of a
+      #     # null code, which nick-fields/retry reports as success and which
+      #     # would skip the CDS/ECDS fallback below.
+      #     command: |
+      #       cd main_repo
+      #       python download_s2s.py || exit 1
 
-      # dynamical.org's catalog occasionally lags the CDS/ECDS store it's
-      # built from. Same model date, same zarr store names/layout (the
-      # dynamical rewrite matched this script's output on purpose), just a
-      # different source — so downstream steps don't need to know which one
-      # ran. `outcome` (not `conclusion`) reflects the real result even
-      # though the step above has continue-on-error: true.
-      - name: Run download script (CDS/ECDS fallback)
-        id: download_fallback
-        if: steps.download_primary.outcome == 'failure'
+      - name: Run download script (CDS/ECDS)
+        id: download_cds
         uses: nick-fields/retry@v3
         continue-on-error: true
         env:
           BOUNDING_BOX: "22.5,-21,-34.5,55.5"
           DATE_STR: ${{ steps.dates.outputs.ecmwf_date }}
+          # only read by IndianOceanState.py and climate_indices_timeseries.py,
+          # both commented out below; remove these names if they are re-enabled
+          SKIP_STORES: "10wind_alt,sst,sst_nino34,tcw,q_u"
         with:
-          # CDS/ECDS requests queue server-side and are much slower than
-          # dynamical.org, so this keeps the pre-dynamical 100-minute timeout.
+          # CDS/ECDS requests queue server-side and can be slow
           timeout_minutes: 100
           max_attempts: 3
           command: |
@@ -149,21 +146,21 @@ jobs:
           COUNTRIES: "Namibia,Botswana,Kenya,Zambia,Madagascar,Angola,Ghana,Senegal,Ethiopia,Zimbabwe,Malawi,Great_Horn,Somalia"
           AI_ACTIVE: 'True'
 
-      - name: Generate Indian Ocean state plot
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          python IndianOceanState.py
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
+      # - name: Generate Indian Ocean state plot
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     python IndianOceanState.py
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
 
-      - name: Generate climate indices timeseries
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          python climate_indices_timeseries.py
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
+      # - name: Generate climate indices timeseries
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     python climate_indices_timeseries.py
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
 
       - name: Generate GEFS plots
         continue-on-error: true
@@ -198,15 +195,15 @@ jobs:
           python -c "import xarray as xr; print(xr.open_zarr('data/$d/ICON_eps_tot_prec_$d.zarr'))"
           echo "ICON_DATE_STR=$d" >> "$GITHUB_ENV"
 
-      - name: Plot ICON-EPS
-        if: ${{ steps.icon_download.outcome == 'success' }}
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          python plot_icon.py
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
-          COUNTRIES: "Namibia,Botswana,Kenya,Zambia,Madagascar,Angola,Ghana,Senegal,Ethiopia,Zimbabwe,Malawi,Great_Horn,Somalia"
+      # - name: Plot ICON-EPS
+      #   if: ${{ steps.icon_download.outcome == 'success' }}
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     python plot_icon.py
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
+      #     COUNTRIES: "Namibia,Botswana,Kenya,Zambia,Madagascar,Angola,Ghana,Senegal,Ethiopia,Zimbabwe,Malawi,Great_Horn,Somalia"
 
       - name: Perform downscaling
         continue-on-error: true
@@ -440,19 +437,19 @@ jobs:
         env:
           DATE_STR: ${{ steps.ecmwf_date.outputs.date }}
 
-      - name: Run rainfall onset
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          IFS=',' read -ra countries <<< "$COUNTRIES"
-          for country in "${countries[@]}"; do
-            echo "Rainfall onset: $country"
-            COUNTRY="$country" python run_rainfall_onset.py || true
-          done
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
-          COUNTRIES: "Kenya"
-          DATE_STR: ${{ steps.downscaled_date.outputs.date }}
+      # - name: Run rainfall onset
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     IFS=',' read -ra countries <<< "$COUNTRIES"
+      #     for country in "${countries[@]}"; do
+      #       echo "Rainfall onset: $country"
+      #       COUNTRY="$country" python run_rainfall_onset.py || true
+      #     done
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
+      #     COUNTRIES: "Kenya"
+      #     DATE_STR: ${{ steps.downscaled_date.outputs.date }}
 
       # CHIRPS climatology counterparts of the downscaled onset/spell maps
       # (the briefing's "_clim" pictures, Kenya-only). Only the small derived
@@ -461,30 +458,30 @@ jobs:
       # a cache key can't be overwritten, so restore the newest one by prefix and
       # save under a hash of the contents, which only adds an entry when this run
       # added a week or season.
-      - name: Restore CHIRPS climatology cache
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: main_repo/chirps_clim_cache
-          key: chirps-clim-Kenya-${{ github.run_id }}
-          restore-keys: chirps-clim-Kenya-
+      # - name: Restore CHIRPS climatology cache
+      #   continue-on-error: true
+      #   uses: actions/cache/restore@v4
+      #   with:
+      #     path: main_repo/chirps_clim_cache
+      #     key: chirps-clim-Kenya-${{ github.run_id }}
+      #     restore-keys: chirps-clim-Kenya-
 
-      - name: Run CHIRPS climatology
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          COUNTRY=Kenya python chirps_agro_climatology.py
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
-          DATE_STR: ${{ steps.downscaled_date.outputs.date }}
+      # - name: Run CHIRPS climatology
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     COUNTRY=Kenya python chirps_agro_climatology.py
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
+      #     DATE_STR: ${{ steps.downscaled_date.outputs.date }}
 
-      - name: Save CHIRPS climatology cache
-        if: ${{ hashFiles('main_repo/chirps_clim_cache/**/*.nc') != '' }}
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: main_repo/chirps_clim_cache
-          key: chirps-clim-Kenya-${{ hashFiles('main_repo/chirps_clim_cache/**/*.nc') }}
+      # - name: Save CHIRPS climatology cache
+      #   if: ${{ hashFiles('main_repo/chirps_clim_cache/**/*.nc') != '' }}
+      #   continue-on-error: true
+      #   uses: actions/cache/save@v4
+      #   with:
+      #     path: main_repo/chirps_clim_cache
+      #     key: chirps-clim-Kenya-${{ hashFiles('main_repo/chirps_clim_cache/**/*.nc') }}
 
       - name: Replot precip with shared color scale
         continue-on-error: true
@@ -569,93 +566,93 @@ jobs:
           $found || echo "No Kenya staging directory found, skipping."
 
       # ── Weather-skills briefing plots (ws_scripts/*.sh) ──────
-      - name: Install uv for ws_scripts
-        uses: astral-sh/setup-uv@v5
-        with:
-          version: "0.11.20"
+      # - name: Install uv for ws_scripts
+      #   uses: astral-sh/setup-uv@v5
+      #   with:
+      #     version: "0.11.20"
 
-      - name: Run recent_rainfall_observations_kenya.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash recent_rainfall_observations_kenya.sh
+      # - name: Run recent_rainfall_observations_kenya.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash recent_rainfall_observations_kenya.sh
 
-      - name: Run recent_rainfall_observations_eastern_africa.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash recent_rainfall_observations_eastern_africa.sh
+      # - name: Run recent_rainfall_observations_eastern_africa.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash recent_rainfall_observations_eastern_africa.sh
 
-      - name: Run recent_observations_station_data.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash recent_observations_station_data.sh
+      # - name: Run recent_observations_station_data.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash recent_observations_station_data.sh
 
-      - name: Run seasonal_progression.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash seasonal_progression.sh
+      # - name: Run seasonal_progression.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash seasonal_progression.sh
 
-      - name: Run seasonal_progression_vs_analog_years.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        env:
-          INIT_OVERRIDE: ${{ steps.downscaled_date.outputs.date }}
-          ECMWF_DATASTORES_URL: "https://ecds.ecmwf.int/api"
-          ECMWF_DATASTORES_KEY: ${{ secrets.CDSAPI_KEY }}
-        run: bash seasonal_progression_vs_analog_years.sh
+      # - name: Run seasonal_progression_vs_analog_years.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   env:
+      #     INIT_OVERRIDE: ${{ steps.downscaled_date.outputs.date }}
+      #     ECMWF_DATASTORES_URL: "https://ecds.ecmwf.int/api"
+      #     ECMWF_DATASTORES_KEY: ${{ secrets.CDSAPI_KEY }}
+      #   run: bash seasonal_progression_vs_analog_years.sh
 
-      - name: Run equatorial_waves_mjo.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash equatorial_waves_mjo.sh
+      # - name: Run equatorial_waves_mjo.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash equatorial_waves_mjo.sh
 
-      - name: Run equatorial_waves_iod_enso.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash equatorial_waves_iod_enso.sh
+      # - name: Run equatorial_waves_iod_enso.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash equatorial_waves_iod_enso.sh
 
-      - name: Run itcz_state.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash itcz_state.sh
+      # - name: Run itcz_state.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash itcz_state.sh
 
-      - name: Run equatorial_waves_analyses_and_forecasts.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash equatorial_waves_analyses_and_forecasts.sh
+      # - name: Run equatorial_waves_analyses_and_forecasts.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash equatorial_waves_analyses_and_forecasts.sh
 
-      - name: Run current_sst_conditions.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash current_sst_conditions.sh
+      # - name: Run current_sst_conditions.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash current_sst_conditions.sh
 
-      - name: Run last_weeks_forecast_verification.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash last_weeks_forecast_verification.sh
+      # - name: Run last_weeks_forecast_verification.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash last_weeks_forecast_verification.sh
 
-      - name: Run week1_mae_vs_chirps.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        run: bash week1_mae_vs_chirps.sh
+      # - name: Run week1_mae_vs_chirps.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   run: bash week1_mae_vs_chirps.sh
 
-      - name: Run kenya_daily_downscaled_precip.sh
-        continue-on-error: true
-        working-directory: main_repo/ws_scripts
-        env:
-          INIT_OVERRIDE: ${{ steps.downscaled_date.outputs.date }}
-        run: bash kenya_daily_downscaled_precip.sh
+      # - name: Run kenya_daily_downscaled_precip.sh
+      #   continue-on-error: true
+      #   working-directory: main_repo/ws_scripts
+      #   env:
+      #     INIT_OVERRIDE: ${{ steps.downscaled_date.outputs.date }}
+      #   run: bash kenya_daily_downscaled_precip.sh
 
     #  - name: Run timeseries_verification.sh
     #    continue-on-error: true
      #   working-directory: main_repo/ws_scripts
      #   run: bash timeseries_verification.sh
 
-      - name: Collect briefing plots
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          mkdir -p "plots/briefing/${{ steps.briefing_date.outputs.date }}"
-          mv ws_scripts/*.png "plots/briefing/${{ steps.briefing_date.outputs.date }}/" 2>/dev/null || true
+      # - name: Collect briefing plots
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     mkdir -p "plots/briefing/${{ steps.briefing_date.outputs.date }}"
+      #     mv ws_scripts/*.png "plots/briefing/${{ steps.briefing_date.outputs.date }}/" 2>/dev/null || true
 
       - name: Install rclone
         continue-on-error: true
@@ -667,19 +664,19 @@ jobs:
           mkdir -p ~/.config/rclone
           echo "${{ secrets.RCLONE_CONFIG }}" | base64 -d > ~/.config/rclone/rclone.conf
 
-      - name: Generate AI weather briefing
-        continue-on-error: true
-        working-directory: main_repo
-        run: |
-          python ai_weather_briefing.py
-        env:
-          MAIN_PATH: ${{ github.workspace }}/main_repo/
-          DATE_STR: ${{ steps.briefing_date.outputs.date }}
-          ECMWF_DATE_STR: ${{ steps.ecmwf_date.outputs.date }}
-          DOWNSCALED_DATE_STR: ${{ steps.downscaled_date.outputs.date }}
-          FORECAST_04DEG_DATE_STR: ${{ steps.date_04deg.outputs.date }}
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          BRIEFING_TEMPLATE_ID: "1zSp3C35PqDfMKbT8WtEcxoG2EoyIAJA5"
+      # - name: Generate AI weather briefing
+      #   continue-on-error: true
+      #   working-directory: main_repo
+      #   run: |
+      #     python ai_weather_briefing.py
+      #   env:
+      #     MAIN_PATH: ${{ github.workspace }}/main_repo/
+      #     DATE_STR: ${{ steps.briefing_date.outputs.date }}
+      #     ECMWF_DATE_STR: ${{ steps.ecmwf_date.outputs.date }}
+      #     DOWNSCALED_DATE_STR: ${{ steps.downscaled_date.outputs.date }}
+      #     FORECAST_04DEG_DATE_STR: ${{ steps.date_04deg.outputs.date }}
+      #     GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      #     BRIEFING_TEMPLATE_ID: "1zSp3C35PqDfMKbT8WtEcxoG2EoyIAJA5"
 
       # ── Convert NetCDF → JSON and update catalog ─────────────────
       - name: Convert NetCDF and update catalog
@@ -977,11 +974,14 @@ jobs:
 
       - name: Fetch subscriber sheet via rclone
         id: sheet
+        env:
+          RUN_DATE: ${{ needs.download.outputs.run_date }}
         run: |
           pip install openpyxl -q
           rclone copy "gdrive:s2s-emails.xlsx" .
           python3 - <<'EOF'
           import json, os, collections
+          from datetime import date
           import openpyxl
 
           wb = openpyxl.load_workbook("s2s-emails.xlsx")
@@ -1000,6 +1000,10 @@ jobs:
                       country_emails[country].add(email)
 
           KNOWN_COUNTRIES = ["Namibia", "Botswana", "Kenya", "Zambia", "Madagascar", "Angola", "Ghana", "Senegal", "Ethiopia", "Zimbabwe", "Malawi","Great_Horn","Somalia"]
+          # The Kenya briefing is discontinued: Kenya is only emailed on Mondays and
+          # Wednesdays for now. Remove "Kenya" from KNOWN_COUNTRIES to stop it.
+          if date.fromisoformat(os.environ["RUN_DATE"]).weekday() not in (0, 2):
+              KNOWN_COUNTRIES.remove("Kenya")
           matrix = [
               {"country": c, "emails": ",".join(sorted(country_emails[c]))}
               for c in KNOWN_COUNTRIES
@@ -1034,29 +1038,15 @@ jobs:
         run: |
           country="${{ matrix.country }}"
           date="${{ steps.ecmwf_date.outputs.date }}"
-          briefing_date="${{ steps.date.outputs.date }}"
 
-          if [ "$country" == "Kenya" ]; then
-            briefing="s2s_briefing_${briefing_date}.pptx"
-            if [ ! -f "$briefing" ] && [ -f "main_repo/$briefing" ]; then
-              cp "main_repo/$briefing" "$briefing"
-            fi
-            if [ -f "$briefing" ]; then
-              echo "plots_ok=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "plots_ok=false" >> "$GITHUB_OUTPUT"
-              echo "::warning::Missing weather briefing PowerPoint for Kenya on ${briefing_date} — skipping email."
-            fi
+          dekadal="plots/${country}/${date}/dekadal/dekadal_precip.png"
+          weekly="plots/${country}/${date}/weekly/weekly_precip.png"
+
+          if [ -f "$dekadal" ] && [ -f "$weekly" ]; then
+            echo "plots_ok=true" >> "$GITHUB_OUTPUT"
           else
-            dekadal="plots/${country}/${date}/dekadal/dekadal_precip.png"
-            weekly="plots/${country}/${date}/weekly/weekly_precip.png"
-
-            if [ -f "$dekadal" ] && [ -f "$weekly" ]; then
-              echo "plots_ok=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "plots_ok=false" >> "$GITHUB_OUTPUT"
-              echo "::warning::Missing required plots for ${country} on ${date} — skipping email. dekadal_precip.png present: $( [ -f "$dekadal" ] && echo yes || echo no ); weekly_precip.png present: $( [ -f "$weekly" ] && echo yes || echo no )"
-            fi
+            echo "plots_ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Missing required plots for ${country} on ${date} — skipping email. dekadal_precip.png present: $( [ -f "$dekadal" ] && echo yes || echo no ); weekly_precip.png present: $( [ -f "$weekly" ] && echo yes || echo no )"
           fi
 
       - name: Build attachment list for ${{ matrix.country }}
@@ -1066,128 +1056,127 @@ jobs:
           ecmwf_date="${{ steps.ecmwf_date.outputs.date }}"
           today_date="${{ steps.date.outputs.date }}"
 
+          # Kenya's downscaled forecast is under the 0.4 degree date when that ran
+          downscaled_date="$ecmwf_date"
           if [ "$country" == "Kenya" ]; then
-            analog="plots/briefing/${today_date}/kenya_weekly_rainfall_analog_years.png"
-            [ ! -f "$analog" ] && [ -f "main_repo/$analog" ] && analog="main_repo/$analog"
-
-            sst="plots/briefing/${today_date}/sst_global_oisst_nino_iod.png"
-            [ ! -f "$sst" ] && [ -f "main_repo/$sst" ] && sst="main_repo/$sst"
-
-            iod="plots/briefing/${today_date}/iod_forecast.png"
-            [ ! -f "$iod" ] && [ -f "main_repo/$iod" ] && iod="main_repo/$iod"
-
-            ecmwf_dwn="plots/Kenya/${{ needs.download.outputs.downscaled_date }}/weekly/weekly_precip_downscaled.png"
-            [ ! -f "$ecmwf_dwn" ] && [ -f "main_repo/$ecmwf_dwn" ] && ecmwf_dwn="main_repo/$ecmwf_dwn"
-
-            # the 0.4 degree tercile plot when there is one, as in the briefing
-            ecmwf_tercile="plots/Kenya/${{ needs.download.outputs.date_04deg }}/04deg/weekly/chance_of_above_or_below.png"
-            [ ! -f "$ecmwf_tercile" ] && [ -f "main_repo/$ecmwf_tercile" ] && ecmwf_tercile="main_repo/$ecmwf_tercile"
-            if [ ! -f "$ecmwf_tercile" ]; then
-              ecmwf_tercile="plots/Kenya/${ecmwf_date}/weekly/chance_of_above_or_below.png"
-              [ ! -f "$ecmwf_tercile" ] && [ -f "main_repo/$ecmwf_tercile" ] && ecmwf_tercile="main_repo/$ecmwf_tercile"
-            fi
-
-            list="$analog,$sst,$iod,$ecmwf_dwn,$ecmwf_tercile"
-
-            csv="private_data/station_data/${country}/${today_date}/*.csv"
-            if ! compgen -G "$csv" > /dev/null; then
-              csv="main_repo/private_data/station_data/${country}/${today_date}/*.csv"
-            fi
-            if compgen -G "$csv" > /dev/null; then
-              list="$list,$csv"
-            else
-              echo "::warning::No TAHMO CSV found for Kenya on ${today_date} — sending email without station data."
-            fi
-
-          else
-            list="plots/${country}/${ecmwf_date}/dekadal/dekadal_precip.png,"
-            list+="plots/${country}/${ecmwf_date}/weekly/weekly_precip.png,"
-            list+="plots/${country}/${ecmwf_date}/weekly/weekly_precip_downscaled_clipped.png,"
-            list+="plots/${country}/${ecmwf_date}/weekly/weekly_medium_range_precip.png,"
-            list+="private_data/station_data/${country}/${today_date}/*.csv"
+            downscaled_date="${{ needs.download.outputs.downscaled_date }}"
           fi
+
+          list="plots/${country}/${ecmwf_date}/dekadal/dekadal_precip.png,"
+          list+="plots/${country}/${ecmwf_date}/weekly/weekly_precip.png,"
+          list+="plots/${country}/${downscaled_date}/weekly/weekly_precip_downscaled_clipped.png,"
+          list+="plots/${country}/${ecmwf_date}/weekly/weekly_medium_range_precip.png,"
+          list+="private_data/station_data/${country}/${today_date}/*.csv"
 
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout publish script
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
-        uses: actions/checkout@v4
-        with:
-          path: repo_scripts
+      # Daily Kenya briefing (Drive deck + email), discontinued December 2026.
+      # - name: Checkout publish script
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
+      #   uses: actions/checkout@v4
+      #   with:
+      #     path: repo_scripts
 
-      - name: Auth to Google Cloud
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
-        id: gcp_auth
-        uses: google-github-actions/auth@v2
-        with:
-          create_credentials_file: true
-          token_format: "access_token"
-          access_token_scopes: "https://www.googleapis.com/auth/drive"
-          workload_identity_provider: "projects/730596460290/locations/global/workloadIdentityPools/alec-rhiza-github/providers/rhiza-github"
-          service_account: "alec-github-action@rhiza-shared.iam.gserviceaccount.com"
-          export_environment_variables: true
+      # - name: Auth to Google Cloud
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
+      #   id: gcp_auth
+      #   uses: google-github-actions/auth@v2
+      #   with:
+      #     create_credentials_file: true
+      #     token_format: "access_token"
+      #     access_token_scopes: "https://www.googleapis.com/auth/drive"
+      #     workload_identity_provider: "projects/730596460290/locations/global/workloadIdentityPools/alec-rhiza-github/providers/rhiza-github"
+      #     service_account: "alec-github-action@rhiza-shared.iam.gserviceaccount.com"
+      #     export_environment_variables: true
 
-      - name: Install rclone
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
-        run: curl https://rclone.org/install.sh | sudo bash
+      # - name: Install rclone
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
+      #   run: curl https://rclone.org/install.sh | sudo bash
 
-      - name: Upload Kenya briefing to Drive and share
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
-        id: drive
-        continue-on-error: true
-        env:
-          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
-        run: |
-          briefing="s2s_briefing_${{ steps.date.outputs.date }}.pptx"
-          if [ ! -f "$briefing" ] && [ -f "main_repo/$briefing" ]; then
-            briefing="main_repo/$briefing"
-          fi
-          python -u repo_scripts/publish_briefing_to_drive.py \
-            --file "$briefing" \
-            --folder-id "1YE-91Uhx1E8Nx3aSk1CU1SS-B2dD-3ho" \
-            --live \
-            --emails "${{ matrix.emails }}"
+      # - name: Upload Kenya briefing to Drive and share
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
+      #   id: drive
+      #   continue-on-error: true
+      #   env:
+      #     GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+      #   run: |
+      #     briefing="s2s_briefing_${{ steps.date.outputs.date }}.pptx"
+      #     if [ ! -f "$briefing" ] && [ -f "main_repo/$briefing" ]; then
+      #       briefing="main_repo/$briefing"
+      #     fi
+      #     python -u repo_scripts/publish_briefing_to_drive.py \
+      #       --file "$briefing" \
+      #       --folder-id "1YE-91Uhx1E8Nx3aSk1CU1SS-B2dD-3ho" \
+      #       --live \
+      #       --emails "${{ matrix.emails }}"
 
-      - name: Find latest manual analysis deck
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
-        id: manual_deck
-        continue-on-error: true
-        env:
-          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
-        run: |
-          python -u repo_scripts/find_latest_manual_analysis.py \
-            --folder-id "1YE-91Uhx1E8Nx3aSk1CU1SS-B2dD-3ho"
+      # - name: Find latest manual analysis deck
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
+      #   id: manual_deck
+      #   continue-on-error: true
+      #   env:
+      #     GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+      #   run: |
+      #     python -u repo_scripts/find_latest_manual_analysis.py \
+      #       --folder-id "1YE-91Uhx1E8Nx3aSk1CU1SS-B2dD-3ho"
 
-      # Hold the email back rather than sending recipients "(upload failed)"
-      # in place of the deck link; the step after this turns the run red.
-      - name: Email Kenya briefing
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true' && steps.drive.outputs.drive_url != ''
+      # # Hold the email back rather than sending recipients "(upload failed)"
+      # # in place of the deck link; the step after this turns the run red.
+      # - name: Email Kenya briefing
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true' && steps.drive.outputs.drive_url != ''
+      #   uses: dawidd6/action-send-mail@v16
+      #   with:
+      #     server_address: smtp.resend.com
+      #     server_port: 587
+      #     username: resend
+      #     password: ${{ secrets.RESEND_API_KEY }}
+      #     subject: Daily S2S Outlook
+      #     to: ${{ matrix.emails }}
+      #     from: "${{ matrix.country }} Data Share <info@dashboards.rhizaresearch.org>"
+      #     body: |
+      #       Your Kenya S2S briefing for ${{ steps.ecmwf_date.outputs.date }} is available here:
+      #       ${{ steps.drive.outputs.drive_url }}
+      #       The latest expert analysis deck is available here:
+      #       ${{ steps.manual_deck.outputs.deck_url || '(none found)' }}
+      #       These are shared Google Slide Decks; you are welcome to leave comments.
+      #       You can browse the full plot archive (except station data) at
+      #       https://console.cloud.google.com/storage/browser/africa-forecasting-data .
+      #       Deck highlights are also included as direct attachments: ${{ steps.attachments.outputs.list }}
+      #     reply_to: genevieve@rhizaresearch.org
+      #     attachments: ${{ steps.attachments.outputs.list }}
+
+      # - name: Fail if Kenya briefing email was held back
+      #   if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true' && steps.drive.outputs.drive_url == ''
+      #   run: |
+      #     echo "::error::Kenya briefing Drive upload returned no link (step outcome: ${{ steps.drive.outcome }}); the Kenya email was NOT sent. See the 'Upload Kenya briefing to Drive and share' step log."
+      #     exit 1
+
+      - name: Email Kenya
+        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
         uses: dawidd6/action-send-mail@v16
         with:
           server_address: smtp.resend.com
           server_port: 587
           username: resend
           password: ${{ secrets.RESEND_API_KEY }}
-          subject: Daily S2S Outlook
+          subject: "S2S Outlook: the daily briefing is no longer supported"
           to: ${{ matrix.emails }}
           from: "${{ matrix.country }} Data Share <info@dashboards.rhizaresearch.org>"
           body: |
-            Your Kenya S2S briefing for ${{ steps.ecmwf_date.outputs.date }} is available here:
-            ${{ steps.drive.outputs.drive_url }}
-            The latest expert analysis deck is available here:
-            ${{ steps.manual_deck.outputs.deck_url || '(none found)' }}
-            These are shared Google Slide Decks; you are welcome to leave comments.
-            You can browse the full plot archive (except station data) at
-            https://console.cloud.google.com/storage/browser/africa-forecasting-data .
-            Deck highlights are also included as direct attachments: ${{ steps.attachments.outputs.list }}
+            The daily Kenya weather briefing is no longer supported.
+            You can create the briefing plots with Weather Skills, please request access at https://chat.weather-skills.org/ .
+            For more information, see https://weather-skills.org/ .
+
+            In the weather chat you can set up scheduled tasks that make your plots every day,
+            just like this email. Please contact us by replying to this email if you need help
+            creating plots or setting up scheduled tasks, or if you have requests for new skills.
+
+            For now, we will send this email on Mondays and Wednesdays; it will stop later.
+            Attached are dekadal and weekly outlooks and historical station data related
+            to the subseasonal forecast. You can also browse the full archive (except for
+            the station data) at https://console.cloud.google.com/storage/browser/africa-forecasting-data .
           reply_to: genevieve@rhizaresearch.org
           attachments: ${{ steps.attachments.outputs.list }}
-
-      - name: Fail if Kenya briefing email was held back
-        if: matrix.country == 'Kenya' && steps.check_plots.outputs.plots_ok == 'true' && steps.drive.outputs.drive_url == ''
-        run: |
-          echo "::error::Kenya briefing Drive upload returned no link (step outcome: ${{ steps.drive.outcome }}); the Kenya email was NOT sent. See the 'Upload Kenya briefing to Drive and share' step log."
-          exit 1
 
       - name: Email out generated plots for ${{ matrix.country }}
         if: matrix.country != 'Kenya' && steps.check_plots.outputs.plots_ok == 'true'
@@ -1204,5 +1193,13 @@ jobs:
             Attached are dekadal and weekly outlooks and historical station data related
             to the subseasonal forecast. You can also browse the full archive (except for
             the station data) at https://console.cloud.google.com/storage/browser/africa-forecasting-data .
+
+            You can now also create the same plots with Weather Skills: request access at
+            https://chat.weather-skills.org/ . This daily email might be phased out soon.
+            For more information, see https://weather-skills.org/ .
+
+            In the weather chat you can also set up scheduled tasks that make your plots every day,
+            just like this email. Please contact us by replying to this email if you need help
+            creating plots or setting up scheduled tasks, or if you have requests for new skills.
           reply_to: genevieve@rhizaresearch.org
           attachments: ${{ steps.attachments.outputs.list }}
