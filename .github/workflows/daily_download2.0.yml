@@ -1203,6 +1203,8 @@ jobs:
             Attached are dekadal and weekly outlooks and historical station data related
             to the subseasonal forecast. You can also browse the full archive (except for
             the station data) at https://console.cloud.google.com/storage/browser/africa-forecasting-data .
+
+            To unsubscribe from this email, reply with "unsubscribe".
           reply_to: genevieve@rhizaresearch.org
           attachments: ${{ steps.attachments.outputs.list }}
 
@@ -1229,5 +1231,7 @@ jobs:
             In the weather chat you can also set up scheduled tasks that make your plots every day,
             just like this email. Please contact us by replying to this email if you need help
             creating plots or setting up scheduled tasks, or if you have requests for new skills.
+
+            To unsubscribe from this daily email, reply with "unsubscribe".
           reply_to: genevieve@rhizaresearch.org
           attachments: ${{ steps.attachments.outputs.list }}
