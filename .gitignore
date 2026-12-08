@@ -19,6 +19,7 @@ chirps_clim_cache/
 test_chirps_agro_climatology.py
 olr_obs/
 imerg_obs/
+wind_obs/
 convert_hindcast_04deg_to_zarr.py
 data/**/*.zarr/
 data/**/*.nc

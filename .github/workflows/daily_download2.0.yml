@@ -353,13 +353,38 @@ jobs:
           mkdir -p olr_obs
           gcloud storage rsync -r "gs://${BUCKET}/era5" olr_obs
 
+      # The 30S-30N u850/u200/v850 archive for chc-skills' tropical-wave-filter
+      # (gs://${BUCKET}/era5_wind/, ~45 MB a year). Only the last two years are
+      # pulled: the top-up only needs the archive's last day. A failed copy
+      # fails this step, so a partial year is never topped up and pushed over
+      # the full one; an empty archive (not yet built) is fine.
+      - name: Pull ERA5 wind archive (last two years) from GCS
+        id: wind_pull
+        continue-on-error: true
+        working-directory: main_repo
+        run: |
+          mkdir -p wind_obs
+          y=$(date -u +%Y)
+          if ! listing=$(gcloud storage ls "gs://${BUCKET}/era5_wind/" 2>&1); then
+            echo "$listing" | grep -q "matched no objects" || { echo "$listing"; exit 1; }
+            listing=""
+          fi
+          for f in $(echo "$listing" | grep -E "/era5_wind_30S30N_($((y - 1))|${y})\.nc$" || true); do
+            gcloud storage cp "$f" wind_obs/
+          done
+          ls -l wind_obs
+
       - name: Top up ERA5 archive
         if: ${{ steps.era5_pull.outcome == 'success' }}
         continue-on-error: true
         working-directory: main_repo
         run: |
           python olr_obs_archive.py
-          python rmm_wind_archive.py
+          if [ "${{ steps.wind_pull.outcome }}" = "success" ]; then
+            python rmm_wind_archive.py --wind
+          else
+            python rmm_wind_archive.py
+          fi
 
       # always(): a partly topped-up archive is still worth saving (each
       # yearly file is written atomically); no deletes, so nothing is lost
@@ -369,6 +394,9 @@ jobs:
         working-directory: main_repo
         run: |
           gcloud storage rsync -r olr_obs "gs://${BUCKET}/era5"
+          if [ "${{ steps.wind_pull.outcome }}" = "success" ]; then
+            gcloud storage rsync wind_obs "gs://${BUCKET}/era5_wind" --exclude='.*\.tmp$'
+          fi
 
       - name: Download OLR for the wave filtering
         id: olr_download
