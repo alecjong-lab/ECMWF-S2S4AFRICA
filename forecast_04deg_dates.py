@@ -168,41 +168,58 @@ def _ftp_close(ftp):
         ftp.close()
 
 
-def list_chc_inits(url, months):
+def _list_chc_ftp(url, months, pattern):
+    """One FTP session of list_chc_inits: ({init: file url}, months that couldn't be listed)."""
+    import ftplib
+    available, unlisted = {}, []
+    ftp, path = _ftp_connect(url)
+    try:
+        for month in months:
+            try:
+                names = ftp.nlst(f'{path}/{month}')
+            except ftplib.all_errors as e:
+                if isinstance(e, ftplib.error_perm) and str(e).startswith('550'):  # no such folder
+                    continue
+                print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
+                unlisted.append(month)
+                continue
+            for name in names:
+                match = re.fullmatch(pattern, name.rsplit('/', 1)[-1])
+                if match:
+                    available[datetime.strptime(match.group(1), '%Y%m%d')] = f'{url}/{month}/{match.group(0)}'
+    finally:
+        _ftp_close(ftp)
+    return available, unlisted
+
+
+def list_chc_inits(url, months, attempts=4):
     """
     ({init datetime: file url}, months that couldn't be listed) of the 0.4 degree
     forecasts on CHC's server in the given month folders ('01'..'12'; the server keeps
     one folder per month). A month that can't be listed is left out of the first and
     named in the second; a month folder that isn't there (yet, or any more) is simply
     empty.
+
+    CHC's FTP server sometimes doesn't answer for a while (the connection times out), so
+    a failed connection, or a session in which a month couldn't be listed, is retried
+    (with a growing pause) up to attempts times; the last attempt's result is returned.
     """
     pattern = r'pr_IFS-SUBS-0\.4_(\d{8})\.daily\.nc'
     available, unlisted = {}, []
     months = sorted(set(months))
     if url.startswith('ftp://'):
         import ftplib
-        try:
-            ftp, path = _ftp_connect(url)
-        except ftplib.all_errors as e:
-            print(f"Could not connect to CHC's FTP server ({type(e).__name__})", file=sys.stderr)
-            return available, months
-        try:
-            for month in months:
-                try:
-                    names = ftp.nlst(f'{path}/{month}')
-                except ftplib.all_errors as e:
-                    if isinstance(e, ftplib.error_perm) and str(e).startswith('550'):  # no such folder
-                        continue
-                    print(f"Could not list month {month} on CHC's server ({type(e).__name__})", file=sys.stderr)
-                    unlisted.append(month)
-                    continue
-                for name in names:
-                    match = re.fullmatch(pattern, name.rsplit('/', 1)[-1])
-                    if match:
-                        available[datetime.strptime(match.group(1), '%Y%m%d')] = f'{url}/{month}/{match.group(0)}'
-        finally:
-            _ftp_close(ftp)
-        return available, unlisted
+        for attempt in range(1, attempts + 1):
+            try:
+                available, unlisted = _list_chc_ftp(url, months, pattern)
+            except ftplib.all_errors as e:
+                print(f"Could not connect to CHC's FTP server ({type(e).__name__})", file=sys.stderr)
+                available, unlisted = {}, months
+            if not unlisted or attempt == attempts:
+                return available, unlisted
+            pause = 30 * attempt
+            print(f"  listing attempt {attempt} of {attempts} incomplete, retrying in {pause} s", file=sys.stderr)
+            time.sleep(pause)
 
     import requests
     for month in months:
