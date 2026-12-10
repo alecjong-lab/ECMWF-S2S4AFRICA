@@ -36,3 +36,5 @@ double_vortex_experiment/
 
 # Dynamic analog finder: local scripts, library and outputs, not part of the pipeline
 analog_finder/
+data/medium_range_test_2026-11-23/medium_range_tp_pf_global_0p1.grib2.idx
+data/medium_range_test_2026-11-23/medium_range_tp_pf_global_0p1.grib2
