@@ -1,163 +1,93 @@
-# Medium-Range Forecast Integration
+# Medium-Range Forecast (0.1°)
 
-## Implementation Complete ✅
+The ECMWF IFS medium-range precipitation forecast on a 0.1° grid is downloaded every day and shown in the
+Jupyter notebook. It adds rainfall detail for the first two weeks to the 1.5° subseasonal (S2S) forecast.
 
-The ECMWF medium-range forecast data has been successfully integrated into the Jupyter notebook. Users can now visualize high-resolution (0.1°) deterministic precipitation forecasts for the first 2 weeks, complementing the existing subseasonal (S2S) forecast.
+## Data
 
-## What's New
+`download_medium_range.py` writes two Zarr stores per forecast date:
 
-### Section 2b: Medium-Range Forecast
-Added after the wind visualization section in the notebook with:
-- **Daily precipitation maps** (first 14 days)
-- **Weekly precipitation totals** (comparable to S2S)
-- Automatic error handling if data unavailable
-
-## Cell Content
-
-### Cell 59: Section Header
-Introduces medium-range forecast and its advantages
-
-### Cell 60: Data Loading
-Loads and processes medium-range precipitation:
-- Opens zarr store from bucket
-- Converts accumulated → daily precipitation
-- Aggregates to weekly totals
-- Handles missing data gracefully
-
-### Cell 61: Daily Precipitation Maps
-Creates 4-panel visualization of daily rainfall for weeks 1-2
-
-### Cell 62: Weekly Precipitation Maps  
-Creates weekly total precipitation maps for direct S2S comparison
-
-## Data Characteristics
+| Store | Contents |
+|-------|----------|
+| `medium_range_precip_01.zarr` | Deterministic IFS forecast (stream `oper`, type `fc`), stored as member 0 |
+| `medium_range_ensemble_precip_01.zarr` | 51 members: member 0 = the deterministic forecast, members 1-50 = the perturbed ensemble members (stream `enfo`, type `pf`) |
 
 | Property | Value |
 |----------|-------|
-| Spatial Resolution | 0.1° |
-| Temporal Resolution | 6-hourly (converted to daily) |
-| Forecast Length | 15 days (2 weeks) |
-| Ensemble Members | 1 (deterministic) |
-| Variable | Total Precipitation (tp) |
-| Data Source | ECMWF Open Data / Google Cloud Bucket |
+| Source | ECMWF open data (`ecmwf-opendata`, AWS mirror by default) |
+| Run | 00 UTC on the ECMWF date (`--time 12` for the 12 UTC run) |
+| Variable | `tp` (total precipitation), mm |
+| Spatial resolution | 0.1° |
+| Steps | 0 to 336 h (14 days), every 6 h |
+| Values | Rain in each 6-hour interval (first step 0); `--accumulated` keeps the running total instead |
+| Latitude | -34.5° to 22.5° (stored south to north) |
+| Longitude | -21.0° to 55.5° |
+| Dimensions | `number`, `step`, `latitude`, `longitude` |
 
-## Processing Pipeline
+The open-data server only delivers global GRIB2 files, so they are cropped to the box locally. The 50-member
+file is about 7 GB and is read field by field with ecCodes, so memory use stays small.
 
-```
-Medium-Range Zarr Store (6-hourly accumulated precipitation)
-        ↓
-acum_to_instant() → Daily increments (mm/day)
-        ↓
-week_sum() → Weekly aggregates (mm/week)
-        ↓
-panel_plot_variable() → Matplotlib figures
-```
+## Pipeline
 
-## Usage
+In `.github/workflows/daily_download2.0.yml`, the step "Download medium-range precipitation (0.1 degree)" runs
+`download_medium_range.py` with `DATE_STR` set to the ECMWF date. It writes to `data/<date>/` and has
+`continue-on-error: true`, so a failure does not stop the run. The existing upload step copies the stores to
+`gs://africa-forecasting-data/data/<date>/`. Downloaded `.grib2` files are skipped during upload.
 
-The notebook now has this workflow:
-1. User selects country and date
-2. S2S subseasonal data loads (all existing functionality)
-3. **NEW:** Medium-range precipitation data loads (Section 2b)
-4. Daily detail maps and weekly comparison visualizations
-5. Proceeding sections use existing S2S data as before
+The stores exist only for dates on which this workflow step has run.
 
-## Comparison: Medium-Range vs Subseasonal
+The daily plot `weekly_medium_range_precip.png` is unrelated to these stores. `plot_s2s.py` makes it from
+`medium_range_precip.zarr`, which `download_s2s.py` builds from the 0.25° IFS ensemble.
 
-| Aspect | Medium-Range | Subseasonal |
+## Notebook
+
+In `Notebook/get_ECWMF_notebook.ipynb`, the subsection "The finer-grid medium-range forecast" at the end of
+section 3 reads `medium_range_ensemble_precip_01` with `open_bucket_zarr`. It:
+
+1. Cuts the store to the country's bounding box before loading it, then flips latitude to north-to-south like the other stores
+2. Makes a running total with `cumsum('step')`, then rain per day and per week with `gef.acum_to_instant()`
+3. Plots:
+   - weekly ensemble mean for weeks 1 and 2
+   - the same two weeks from the 46-day S2S forecast, on the same colour scale
+   - daily ensemble mean for the 14 days
+   - weekly totals of the deterministic forecast (member 0)
+   - chance of more than a threshold (default 20 mm per week) with `gef.get_exceedance_percentage()`
+
+All maps use `gef.panel_plot_variable()` with `gef.cmap`. If the store is missing for the chosen date, the cell
+prints a message, sets `medium_range_available = False`, and the remaining medium-range cells are skipped.
+
+## Medium-range vs subseasonal
+
+| Aspect | Medium-range | Subseasonal |
 |--------|--------------|-------------|
-| **Resolution** | 0.1° ⭐ | 1.5° |
-| **Temporal Detail** | 6-hourly data | Daily data |
-| **Ensemble Members** | 1 (deterministic) | 101 members ⭐ |
-| **Lead Time** | 15 days | 46 days ⭐ |
-| **Reliability** | High for weeks 1-2 ⭐ | Declining after week 2 |
-| **Use Case** | Specific rainfall amounts | Anomalies & probabilities |
+| Resolution | 0.1° | 1.5° |
+| Time step | 6-hourly | Daily |
+| Ensemble members | 51 (including deterministic member 0) | 101 |
+| Lead time | 14 days (as downloaded) | 46 days |
+| Model climatology | None in this project | 1.5° m-climate in `m-climate/` |
 
-**Recommendation:** Use medium-range for weeks 1-2, subseasonal for extended outlook.
+Use the medium-range forecast for weeks 1-2 and the subseasonal forecast for the longer outlook. There is no
+0.1° model climatology, so anomalies, EFI and SOT can only be computed from the subseasonal forecast.
 
-## Implementation Details
+## Running it locally
 
-### Error Handling
-If medium-range data is unavailable for the selected date:
-- A warning message is printed
-- `medium_range_available` flag is set to False
-- Plotting cells skip gracefully
-- Notebook continues with S2S-only analysis
+```
+pip install ecmwf-opendata xarray cfgrib zarr   # cfgrib needs the ecCodes library
+python download_medium_range.py --date 2026-12-08
+python download_medium_range.py --date 2026-12-08 --time 12 --outdir <folder>
+```
 
-### Consistency with Existing Code
-- Uses same helper functions (`gef.acum_to_instant()`, `gef.week_sum()`, etc.)
-- Respects country bounding box settings
-- Same colormaps and styling
-- Follows notebook conventions
-- Integrates seamlessly with existing workflow
+Options: `--max-step` (default 336), `--step-interval` (default 6), `--source` (`ecmwf`, `azure`, `aws`,
+`google`; default `aws`), `--accumulated`. `BOUNDING_BOX` (N,W,S,E) and `OUTPUT_DIR` can be set as environment
+variables.
 
-### Validation Performed
-✅ JSON syntax validation  
-✅ Python syntax validation for all cells  
-✅ Proper error handling  
-✅ Data pipeline correctness  
-✅ Function parameter compatibility  
-✅ Integration with existing code patterns  
+## Troubleshooting
 
-## Files Modified
+If the notebook cannot find the store:
+1. Check that the date is in the bucket. Only dates on which the workflow step above has run have the store.
+2. Check the internet connection to Google Cloud Storage.
 
-- `Notebook/get_ECWMF_notebook.ipynb` - 4 cells added (59-62)
+If the download fails, check the
+[ECMWF open data documentation](https://www.ecmwf.int/en/forecasts/datasets/open-data). Open data is only kept
+for a few days, so older dates cannot be downloaded again.
 
-## Helper Scripts Created
-
-- `update_notebook.py` - Script that added cells to notebook
-- `test_medium_range_code.py` - Validation script
-- `MEDIUM_RANGE_INTEGRATION_SUMMARY.md` - Technical summary
-- `MEDIUM_RANGE_README.md` - This file
-
-## Technical Notes
-
-### Data Source
-- **Bucket:** `africa-forecasting-data`
-- **Path:** `data/{date}/ECMWF_medium_range_precip_01.zarr`
-- **Variable:** `tp` (total precipitation)
-- **Coverage:** Africa south of ~23°N
-- **Generated by:** `download_medium_range.py`
-
-### Coordinates
-- **Latitude:** -34.5° to 22.5°N (South to North)
-- **Longitude:** -21.0° to 55.5°E (West to East)
-- **Resolution:** 0.1° grid spacing
-- **CRS:** WGS84 (EPSG:4326)
-
-### Time Dimensions
-- **Step:** 0 to 336 hours (0 to 14 days) in 6-hour intervals
-- **Accumulation:** Running total since forecast start
-- **Conversion:** `acum_to_instant()` creates per-interval amounts
-
-## Testing Recommendations
-
-When running the notebook:
-1. ✅ Verify cells 59-62 execute without errors
-2. ✅ Check that medium-range data loads successfully
-3. ✅ Confirm daily maps show 14 panels or fewer
-4. ✅ Verify weekly maps align with country selection
-5. ✅ Test with missing data (data not available message should appear)
-
-## Future Enhancements
-
-Potential additions (not yet implemented):
-- Medium-range wind vectors (10m winds)
-- Temperature forecast integration
-- Side-by-side comparison plots
-- Anomaly comparison with climatology
-- City point forecasts (meteograms)
-- Skill verification against observations
-
-## Questions or Issues
-
-If the medium-range data is not loading:
-1. Check the date is available (after 2026-07-19)
-2. Verify internet connection to Google Cloud Storage
-3. Check that the country bounding box is set
-4. Review error message in cell 60 output
-
-For further assistance, refer to:
-- `MEDIUM_RANGE_INTEGRATION_SUMMARY.md` (technical details)
-- `download_medium_range.py` (data source info)
-- `get_ECMWF_functions.py` (helper function documentation)
