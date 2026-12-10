@@ -1,66 +1,75 @@
 # Medium-Range Forecast Integration - Summary
 
 ## Overview
-Successfully integrated ECMWF medium-range forecast (0.1° resolution, 15-day deterministic) into the Jupyter notebook. New section 2b added with daily and weekly visualizations.
+The ECMWF IFS medium-range precipitation forecast (0.1°, 14 days, 51 members) is downloaded daily and shown in
+the Jupyter notebook. See `MEDIUM_RANGE_README.md` for details.
 
 ## Changes Made
 
-### Notebook: `get_ECWMF_notebook.ipynb`
-**4 new cells added after wind visualization (cells 59-62):**
+### `download_medium_range.py` (new)
+- Downloads `tp` from ECMWF open data at 0.1° for the 00 UTC run, steps 0-336 h every 6 h
+- Crops it to Africa (N 22.5, W -21, S -34.5, E 55.5) and converts it to mm per 6-hour interval
+- Writes `data/<date>/medium_range_precip_01.zarr` (deterministic forecast, member 0)
+- Writes `data/<date>/medium_range_ensemble_precip_01.zarr` (member 0 + 50 perturbed members)
 
-#### Cell 59: Markdown section header
-- Introduces medium-range forecast
-- Explains difference from subseasonal (0.1° vs 1.5°, deterministic vs ensemble)
+### `.github/workflows/daily_download2.0.yml`
+- New step "Download medium-range precipitation (0.1 degree)" before "Fetch forecast" (`continue-on-error: true`)
+- The upload step skips `.grib2` files
 
-#### Cell 60: Data Loading
+### `.gitignore`
+- Ignores the global GRIB2 test file in `data/medium_range_test_2026-11-23/`
+
+### `Notebook/get_ECWMF_notebook.ipynb`
+New subsection "The finer-grid medium-range forecast" at the end of section 3:
+
 ```python
-mr_data = xr.open_zarr(f'https://.../ECMWF_medium_range_precip_01.zarr')
-mr_data_daily = gef.acum_to_instant(mr_data, dim='step')
-mr_data_weekly = gef.week_sum(mr_data_daily)
+medium_range = open_bucket_zarr('medium_range_ensemble_precip_01', date)
+mr = (medium_range[['tp']]
+      .sel(longitude=slice(gef.lon1, gef.lon2), latitude=slice(gef.lat2, gef.lat1))
+      .compute()
+      .sortby('latitude', ascending=False))
+mr_total = mr.cumsum('step', keep_attrs=True)
+mr_daily = gef.acum_to_instant(mr_total.sel(step=<every 24 h>))
+mr_weekly = gef.acum_to_instant(mr_total.sel(step=<every 168 h>))
 ```
-- Loads medium-range precipitation
-- Converts 6-hourly accumulated → daily increments
-- Aggregates to weekly totals
 
-#### Cell 61: Daily Maps
-- Plots first 14 days of daily precipitation
-- YlGnBu colormap
-- Detail view of weeks 1-2
+Plots:
+- Weekly ensemble mean, weeks 1-2
+- The same weeks from the 46-day S2S forecast, on the same colour scale
+- Daily ensemble mean, days 1-14
+- Deterministic forecast (member 0), weekly
+- Chance of more than a threshold per week
 
-#### Cell 62: Weekly Comparison
-- Weekly totals for direct comparison with S2S
-- Consistent styling and colormaps
+If the store is missing for the chosen date, the cells are skipped (`medium_range_available = False`).
 
 ## Data Pipeline
 
 ```
-Medium-Range Raw (6-hourly, accumulated)
-  → acum_to_instant() → Daily (mm/day)
-  → week_sum() → Weekly (mm/week)
-  → panel_plot_variable() → Visualizations
+ECMWF open data (global GRIB2, 6-hourly accumulated tp in m)
+  -> download_medium_range.py: crop to Africa, mm per 6-hour interval
+  -> gs://africa-forecasting-data/data/<date>/medium_range_ensemble_precip_01.zarr
+  -> notebook: cumsum -> gef.acum_to_instant() -> per day / per week
+  -> gef.panel_plot_variable()
 ```
 
 ## Key Features
 
 | Feature | Details |
 |---------|---------|
-| **Resolution** | 0.1° (10x finer than S2S) |
-| **Members** | 1 deterministic forecast |
-| **Lead Time** | 15 days (vs 46 for S2S) |
-| **Data Conversion** | Accumulated → daily intervals |
-| **Error Handling** | Graceful if data unavailable |
-| **Styling** | Consistent with existing plots |
+| **Resolution** | 0.1° (15x finer than the 1.5° S2S grid) |
+| **Members** | 51 (member 0 = deterministic forecast) |
+| **Lead Time** | 14 days (vs 46 for S2S) |
+| **Stored values** | Rain per 6-hour interval, mm |
+| **Error Handling** | Download failure does not stop the workflow; notebook skips missing data |
 
 ## Helper Functions Used
 
-- `gef.acum_to_instant()` - Convert accumulated to daily
-- `gef.week_sum()` - Aggregate to weekly
-- `gef.panel_plot_variable()` - Create visualizations
+- `gef.acum_to_instant()` - running total to per-day / per-week amounts
+- `gef.ensemble_mean()` - colour-scale maximum
+- `gef.panel_plot_variable()` - maps
+- `gef.get_exceedance_percentage()` - chance above threshold
 
-## Validation
+## Not Included
 
-✅ JSON format valid  
-✅ Code syntax correct  
-✅ Error handling implemented  
-✅ Consistent with notebook conventions  
-✅ Uses correct bucket paths  
+- No 0.1° model climatology, so no anomalies or EFI/SOT for the medium-range forecast
+- The daily plot `weekly_medium_range_precip.png` (from `plot_s2s.py`) still uses the 0.25° `medium_range_precip.zarr`
