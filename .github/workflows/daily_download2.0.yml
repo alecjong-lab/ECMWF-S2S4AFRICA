@@ -729,7 +729,7 @@ jobs:
             # Any other file (e.g. .tif geotiffs) outside the .zarr stores, skipping
             # NetCDF, GRIB, and markdown.
             find "$OUTPUT_DIR" -type d -iname "*.zarr" -prune -o -type f \
-              ! -iname "*.nc" ! -iname "*.grib" ! -iname "*.idx" ! -iname "*.md" \
+              ! -iname "*.nc" ! -iname "*.grib" ! -iname "*.grib2" ! -iname "*.idx" ! -iname "*.md" \
               -print | while read -r file_path; do
               rel_path="${file_path#"$OUTPUT_DIR"/}"
               echo "Uploading $file_path -> gs://${BUCKET}/data/${rel_path}"
