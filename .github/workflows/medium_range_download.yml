@@ -21,7 +21,7 @@ name: Medium-range 0.1 degree download
 # the stores are kept for 30 days after their upload (creation time of their
 # zarr.json in the bucket). At 25 days an e-mail lists the stores that will be
 # deleted; at 30 days the next run deletes them. The recipient is the
-# repository variable MEDIUM_RANGE_NOTIFY_EMAIL (comma-separated for several);
+# repository secret MEDIUM_RANGE_NOTIFY_EMAIL (comma-separated for several);
 # without it no e-mail goes out and the deletion still happens. A store gets
 # one notice: a .deletion_notice_sent object in the store records it, so a
 # missed day still sends it on the next run.
@@ -165,7 +165,7 @@ jobs:
       BUCKET: africa-forecasting-data
       NOTICE_DAYS: "25"
       DELETE_DAYS: "30"
-      NOTIFY_TO: ${{ vars.MEDIUM_RANGE_NOTIFY_EMAIL }}
+      NOTIFY_TO: ${{ secrets.MEDIUM_RANGE_NOTIFY_EMAIL }}
       DRY_RUN: ${{ inputs.retention_dry_run && 'true' || 'false' }}
 
     steps:
@@ -267,7 +267,7 @@ jobs:
             echo "dry run: no e-mail"; cat retention/notice.md
             echo "send=false" >> "$GITHUB_OUTPUT"
           elif [ -z "$NOTIFY_TO" ]; then
-            echo "::warning::Repository variable MEDIUM_RANGE_NOTIFY_EMAIL is not set: no deletion notice sent (it is sent once the variable is set)."
+            echo "::warning::Repository secret MEDIUM_RANGE_NOTIFY_EMAIL is not set: no deletion notice sent (it is sent once the secret is set)."
             echo "send=false" >> "$GITHUB_OUTPUT"
           else
             echo "send=true" >> "$GITHUB_OUTPUT"
