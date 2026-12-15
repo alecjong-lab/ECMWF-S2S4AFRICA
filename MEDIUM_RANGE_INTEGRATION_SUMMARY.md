@@ -15,7 +15,7 @@ the Jupyter notebook. See `MEDIUM_RANGE_README.md` for details.
 ### `.github/workflows/medium_range_download.yml` (new, also on `main`)
 - Daily at 01:15 UTC, separate from `daily_download2.0.yml` because the download is too slow for it
 - Checks out `medium_range_dwnld`, runs `download_medium_range.py` and uploads the finished stores to the bucket
-- Job `retention`: e-mail notice (repository variable `MEDIUM_RANGE_NOTIFY_EMAIL`) 25 days after upload, deletion after 30 days
+- Job `retention`: e-mail notice (repository secret `MEDIUM_RANGE_NOTIFY_EMAIL`) 25 days after upload, deletion after 30 days
 
 ### `.github/workflows/daily_download2.0.yml`
 - Unchanged from `main`: it does not download the 0.1 degree data

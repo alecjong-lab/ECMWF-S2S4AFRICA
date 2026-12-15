@@ -41,9 +41,9 @@ The stores exist only for dates on which this workflow has run.
 
 The stores are kept for 30 days after their upload. The same workflow's `retention` job runs every day and
 e-mails a notice when a store is 25 days old, listing the stores and the date they will be deleted. It deletes
-stores that are 30 days old. The notice goes to the repository variable `MEDIUM_RANGE_NOTIFY_EMAIL`
-(comma-separated for several; Settings > Secrets and variables > Actions > Variables) through the
-`RESEND_API_KEY` secret. Without the variable no notice is sent, but stores are still deleted. Each store gets
+stores that are 30 days old. The notice goes to the repository secret `MEDIUM_RANGE_NOTIFY_EMAIL`
+(comma-separated for several; Settings > Secrets and variables > Actions > Secrets) through the
+`RESEND_API_KEY` secret. Without the secret no notice is sent, but stores are still deleted. Each store gets
 one notice (marked with a `.deletion_notice_sent` object in the store). A manual run with
 `retention_dry_run` only lists what would be e-mailed about or deleted.
 
