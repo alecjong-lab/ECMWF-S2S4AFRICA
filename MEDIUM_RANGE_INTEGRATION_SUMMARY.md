@@ -40,6 +40,12 @@ Plots:
 - Deterministic forecast (member 0), weekly
 - Chance of more than a threshold per week
 
+New subsection "EFI and SOT for the finer-grid medium-range forecast" at the end of section 6:
+
+- Weeks 1-2 of the 1.5° m-climate (`m_climate`, section 4) are interpolated linearly to the 0.1° grid (`m_climate_01`)
+- `efi_sot.EFI_SOT(mr_weekly, m_climate_01)` with the 51 members; points without a climatology (west of 3°W) are left empty
+- Maps: EFI from 0.5 with SOT contours, full EFI next to the 1.5° EFI of the same two weeks
+
 If the store is missing for the chosen date, the cells are skipped (`medium_range_available = False`).
 
 ## Data Pipeline
@@ -71,5 +77,7 @@ ECMWF open data (global GRIB2, 6-hourly accumulated tp in m)
 
 ## Not Included
 
-- No 0.1° model climatology, so no anomalies or EFI/SOT for the medium-range forecast
+- No 0.1° model climatology. The EFI/SOT uses the 1.5° m-climate interpolated to 0.1°, which describes box-mean rain:
+  single 0.1° points vary more, so the fine-grid EFI/SOT leans towards the extremes where rain is patchy.
+  No anomalies or terciles for the medium-range forecast
 - The daily plot `weekly_medium_range_precip.png` (from `plot_s2s.py`) still uses the 0.25° `medium_range_precip.zarr`

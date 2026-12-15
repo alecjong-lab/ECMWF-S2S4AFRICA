@@ -56,6 +56,15 @@ section 3 reads `medium_range_ensemble_precip_01` with `open_bucket_zarr`. It:
 All maps use `gef.panel_plot_variable()` with `gef.cmap`. If the store is missing for the chosen date, the cell
 prints a message, sets `medium_range_available = False`, and the remaining medium-range cells are skipped.
 
+At the end of section 6, "EFI and SOT for the finer-grid medium-range forecast" computes the EFI and SOT of weeks
+1 and 2 with `efi_sot.EFI_SOT()`. There is no 0.1° climatology, so weeks 1 and 2 of the 1.5° m-climate from section 4
+are interpolated linearly to the 0.1° grid (`m_climate_01`). Points without a climatology (west of 3°W) are left
+empty. The section shows the EFI/SOT map and the full EFI next to the 1.5° EFI of the same two weeks.
+
+The interpolated climatology still describes rain averaged over 1.5° boxes. Rain at a single 0.1° point varies
+more, so the fine-grid EFI and SOT lean towards the extremes where rain is patchy. Treat them as an indication and
+check them against the 1.5° EFI.
+
 ## Medium-range vs subseasonal
 
 | Aspect | Medium-range | Subseasonal |
@@ -64,10 +73,11 @@ prints a message, sets `medium_range_available = False`, and the remaining mediu
 | Time step | 6-hourly | Daily |
 | Ensemble members | 51 (including deterministic member 0) | 101 |
 | Lead time | 14 days (as downloaded) | 46 days |
-| Model climatology | None in this project | 1.5° m-climate in `m-climate/` |
+| Model climatology | 1.5° m-climate interpolated to 0.1° (EFI/SOT only) | 1.5° m-climate in `m-climate/` |
 
 Use the medium-range forecast for weeks 1-2 and the subseasonal forecast for the longer outlook. There is no
-0.1° model climatology, so anomalies, EFI and SOT can only be computed from the subseasonal forecast.
+0.1° model climatology: the medium-range EFI and SOT use the interpolated 1.5° one (see above), and anomalies
+and terciles are only computed from the subseasonal forecast.
 
 ## Running it locally
 
