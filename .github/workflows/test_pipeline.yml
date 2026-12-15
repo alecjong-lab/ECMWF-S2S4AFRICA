@@ -62,6 +62,10 @@ on:
         description: "Download ECMWF S2S + GEFS forecast data"
         type: boolean
         default: true
+      run_medium_range_01:
+        description: "Download the ECMWF open-data medium-range precipitation at 0.1 degree (download_medium_range.py). Only the last few days are on the server, so use a recent date_str."
+        type: boolean
+        default: true
       run_plot_s2s:
         description: "Generate plot_s2s.py weekly/dekadal/monthly plots"
         type: boolean
@@ -183,6 +187,7 @@ jobs:
             echo "| Stage | Box | Effect |"
             echo "| --- | --- | --- |"
             stage download            "${{ inputs.run_download }}"
+            stage medium_range_01     "${{ inputs.run_medium_range_01 }}"
             stage plot_s2s            "${{ inputs.run_plot_s2s }}"
             stage indian_ocean_state  "${{ inputs.run_indian_ocean_state }}"
             stage climate_indices     "${{ inputs.run_climate_indices }}"
@@ -275,6 +280,23 @@ jobs:
             --countries "${{ inputs.countries }}"\
             --variable precipitation_surface \
             --output ./data/${{ env.DATE_STR }}/gefs/
+
+      # ── Stage: medium_range_01 (ECMWF open data, 0.1 degree) ───────
+      # Writes data/<DATE_STR>/medium_range_precip_01.zarr (deterministic) and
+      # medium_range_ensemble_precip_01.zarr (51 members). Nothing is uploaded to
+      # GCS here; the deterministic store goes into the run artifacts (the
+      # ensemble store is several GB, too large for an artifact).
+      - name: Download medium-range precipitation (0.1 degree)
+        id: medium_range_01
+        if: ${{ inputs.run_medium_range_01 && !inputs.skills_only }}
+        continue-on-error: true
+        timeout-minutes: 90
+        working-directory: main_repo
+        env:
+          BOUNDING_BOX: "22.5,-21,-34.5,55.5"
+        run: |
+          python download_medium_range.py --date "${DATE_STR}"
+          du -sh data/"${DATE_STR}"/medium_range_*_01.zarr | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Restore forecast data from GCS
         if: ${{ !inputs.run_download || inputs.skills_only }}
@@ -1001,6 +1023,7 @@ jobs:
             main_repo/plots/**/${{ env.DATE_STR_04DEG }}/**
             main_repo/plots/*/*/icon/**
             main_repo/data/*/ICON_eps_*.zarr/**
+            main_repo/data/${{ env.DATE_STR }}/medium_range_precip_01.zarr/**
             main_repo/plots/briefing/${{ env.BRIEFING_DATE }}/**
             main_repo/prompts/digest_${{ env.BRIEFING_DATE }}.txt
             main_repo/prompts/captions_vision_${{ env.BRIEFING_DATE }}.txt
