@@ -16,6 +16,15 @@ name: Medium-range 0.1 degree download
 # convention as daily_download2.0.yml, so the store sits in the same
 # data/<date>/ folder as that day's S2S stores. The open-data server only
 # keeps the last few days, so a backfill can only go back a few days.
+#
+# Retention (job "retention", runs on every run, independent of the download):
+# the stores are kept for 30 days after their upload (creation time of their
+# zarr.json in the bucket). At 25 days an e-mail lists the stores that will be
+# deleted; at 30 days the next run deletes them. The recipient is the
+# repository variable MEDIUM_RANGE_NOTIFY_EMAIL (comma-separated for several);
+# without it no e-mail goes out and the deletion still happens. A store gets
+# one notice: a .deletion_notice_sent object in the store records it, so a
+# missed day still sends it on the next run.
 
 permissions:
   contents: read
@@ -32,6 +41,10 @@ on:
         default: ""
       force:
         description: "Download and upload again even if the store is already in the bucket"
+        type: boolean
+        default: false
+      retention_dry_run:
+        description: "Retention job: only list what would be e-mailed about or deleted; send and delete nothing"
         type: boolean
         default: false
 
@@ -143,3 +156,143 @@ jobs:
               echo "::warning::$src is missing or incomplete, not uploaded"
             fi
           done
+
+  # ── Retention: e-mail notice after 25 days, deletion after 30 days ──
+  retention:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUCKET: africa-forecasting-data
+      NOTICE_DAYS: "25"
+      DELETE_DAYS: "30"
+      NOTIFY_TO: ${{ vars.MEDIUM_RANGE_NOTIFY_EMAIL }}
+      DRY_RUN: ${{ inputs.retention_dry_run && 'true' || 'false' }}
+
+    steps:
+      - name: Auth to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          token_format: 'access_token'
+          workload_identity_provider: "projects/730596460290/locations/global/workloadIdentityPools/alec-rhiza-github/providers/rhiza-github"
+          service_account: "alec-github-action@rhiza-shared.iam.gserviceaccount.com"
+          export_environment_variables: true
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # Writes retention/delete.txt and retention/notice.txt (one store URL per
+      # line) and retention/notice.md (the e-mail body).
+      - name: Find stores to notify about or delete
+        id: find
+        run: |
+          mkdir -p retention
+          pattern="gs://${BUCKET}/data/*/medium_range_*_01.zarr"
+          # "matched no objects" exits non-zero: treat it as an empty list.
+          gcloud storage ls -l "${pattern}/zarr.json" > retention/stores.txt 2>/dev/null || true
+          gcloud storage ls "${pattern}/.deletion_notice_sent" > retention/notified.txt 2>/dev/null || true
+          python3 - <<'PY'
+          import os, re
+          from datetime import datetime, timedelta, timezone
+
+          notice_days, delete_days = int(os.environ["NOTICE_DAYS"]), int(os.environ["DELETE_DAYS"])
+          now = datetime.now(timezone.utc)
+          bucket = os.environ["BUCKET"]
+          notified = {line.strip().rsplit("/", 1)[0] for line in open("retention/notified.txt") if line.strip()}
+
+          delete, notice = [], []
+          for line in open("retention/stores.txt"):
+              m = re.match(r"\s*\d+\s+(\S+)\s+(gs://\S+)/zarr\.json\s*$", line)
+              if not m:
+                  continue
+              created = datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+              store = m.group(2)
+              # Only touch data/<YYYY-MM-DD>/medium_range_*_01.zarr, nothing else.
+              if not re.fullmatch(rf"gs://{re.escape(bucket)}/data/\d{{4}}-\d{{2}}-\d{{2}}/medium_range_\w+_01\.zarr", store):
+                  continue
+              age = now - created
+              if age >= timedelta(days=delete_days):
+                  delete.append((store, created))
+              elif age >= timedelta(days=notice_days) and store not in notified:
+                  notice.append((store, created))
+
+          open("retention/delete.txt", "w").writelines(f"{s}\n" for s, _ in delete)
+          open("retention/notice.txt", "w").writelines(f"{s}\n" for s, _ in notice)
+
+          lines = [
+              f"The following 0.1 degree medium-range stores in gs://{bucket} were uploaded "
+              f"{notice_days} or more days ago. They will be deleted automatically {delete_days} days "
+              "after their upload, by the first run of the medium-range workflow on or after the date given.",
+              "",
+              "Copy anything you want to keep before then (for example with `gcloud storage cp -r <store> <destination>`).",
+              "",
+              "| Store | Uploaded (UTC) | Deleted on or after (UTC) |",
+              "| --- | --- | --- |",
+          ]
+          for s, c in sorted(notice):
+              lines.append(f"| `{s}` | {c:%Y-%m-%d %H:%M} | {(c + timedelta(days=delete_days)):%Y-%m-%d %H:%M} |")
+          lines += ["", f"Sent by {os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"]
+          open("retention/notice.md", "w").write("\n".join(lines) + "\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"delete_count={len(delete)}\nnotice_count={len(notice)}\n"
+                       f"days_left={delete_days - notice_days}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write(f"### Retention\n{len(delete)} store(s) to delete (>= {delete_days} days), "
+                       f"{len(notice)} new notice(s) (>= {notice_days} days)\n\n")
+              for s, c in delete:
+                  fh.write(f"- delete `{s}` (uploaded {c:%Y-%m-%d})\n")
+              for s, c in notice:
+                  fh.write(f"- notice `{s}` (uploaded {c:%Y-%m-%d})\n")
+          PY
+          cat retention/delete.txt retention/notice.txt
+
+      - name: Delete stores older than ${{ env.DELETE_DAYS }} days
+        if: steps.find.outputs.delete_count != '0'
+        run: |
+          while read -r store; do
+            [ -n "$store" ] || continue
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "dry run: would delete $store"
+            else
+              echo "Deleting $store"
+              gcloud storage rm -r "$store"
+            fi
+          done < retention/delete.txt
+
+      - name: Check e-mail recipient
+        id: recipient
+        if: steps.find.outputs.notice_count != '0'
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: no e-mail"; cat retention/notice.md
+            echo "send=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$NOTIFY_TO" ]; then
+            echo "::warning::Repository variable MEDIUM_RANGE_NOTIFY_EMAIL is not set: no deletion notice sent (it is sent once the variable is set)."
+            echo "send=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "send=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: E-mail deletion notice
+        if: steps.recipient.outputs.send == 'true'
+        uses: dawidd6/action-send-mail@v16
+        with:
+          server_address: smtp.resend.com
+          server_port: 587
+          username: resend
+          password: ${{ secrets.RESEND_API_KEY }}
+          subject: "[S2S medium-range] ${{ steps.find.outputs.notice_count }} store(s) will be deleted in ${{ steps.find.outputs.days_left }} days"
+          to: ${{ env.NOTIFY_TO }}
+          from: "S2S Medium-range Data <info@dashboards.rhizaresearch.org>"
+          html_body: file://retention/notice.md
+          convert_markdown: true
+
+      # Only after the e-mail went out, so a failed send is retried next run.
+      - name: Record that the notice was sent
+        if: steps.recipient.outputs.send == 'true'
+        run: |
+          : > empty
+          while read -r store; do
+            [ -n "$store" ] || continue
+            gcloud storage cp empty "$store/.deletion_notice_sent"
+          done < retention/notice.txt
