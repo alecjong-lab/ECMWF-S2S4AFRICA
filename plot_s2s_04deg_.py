@@ -147,7 +147,8 @@ def cut_out_04deg_precip(raw,init_str):
     """download_04deg_precip's cut-out of an opened CHC file."""
     north,west,south,east=bounding_box
     raw=raw.rename({'M':'number','L':'step','Y':'latitude','X':'longitude','pr':'tp'})
-    raw=raw.sel(latitude=slice(north,south),longitude=slice(west,east)).load()
+    # CHC's files have run south to north since the 2026-12-07 init (north to south before)
+    raw=raw.sortby('latitude',ascending=False).sel(latitude=slice(north,south),longitude=slice(west,east)).load()
     # float32 coords like 0.4000001 don't match the m-climate's float64 ones
     raw=raw.assign_coords(latitude=np.round(raw.latitude.values.astype('float64'),4),
                           longitude=np.round(raw.longitude.values.astype('float64'),4),
