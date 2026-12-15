@@ -125,6 +125,18 @@ jobs:
         id: ecmwf_date
         run: echo "date=${{ steps.dates.outputs.ecmwf_date }}" >> $GITHUB_OUTPUT
 
+      # Medium-range 0.1 x 0.1 degree precipitation (ECMWF open data), written to
+      # data/<ecmwf_date>/medium_range_precip_01.zarr and published by the upload
+      # step below. continue-on-error: the medium-range panel is optional.
+      - name: Download medium-range precipitation (0.1 degree)
+        continue-on-error: true
+        working-directory: main_repo
+        env:
+          BOUNDING_BOX: "22.5,-21,-34.5,55.5"
+          DATE_STR: ${{ steps.ecmwf_date.outputs.date }}
+        run: |
+          python download_medium_range.py
+
       - name: Fetch forecast
         working-directory: main_repo
         run: |
@@ -760,7 +772,7 @@ jobs:
             # Any other file (e.g. .tif geotiffs) outside the .zarr stores, skipping
             # NetCDF, GRIB, and markdown.
             find "$OUTPUT_DIR" -type d -iname "*.zarr" -prune -o -type f \
-              ! -iname "*.nc" ! -iname "*.grib" ! -iname "*.idx" ! -iname "*.md" \
+              ! -iname "*.nc" ! -iname "*.grib" ! -iname "*.grib2" ! -iname "*.idx" ! -iname "*.md" \
               -print | while read -r file_path; do
               rel_path="${file_path#"$OUTPUT_DIR"/}"
               echo "Uploading $file_path -> gs://${BUCKET}/data/${rel_path}"
