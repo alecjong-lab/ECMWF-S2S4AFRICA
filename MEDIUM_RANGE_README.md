@@ -29,12 +29,15 @@ file is about 7 GB and is read field by field with ecCodes, so memory use stays 
 
 ## Pipeline
 
-In `.github/workflows/daily_download2.0.yml`, the step "Download medium-range precipitation (0.1 degree)" runs
-`download_medium_range.py` with `DATE_STR` set to the ECMWF date. It writes to `data/<date>/` and has
-`continue-on-error: true`, so a failure does not stop the run. The existing upload step copies the stores to
-`gs://africa-forecasting-data/data/<date>/`. Downloaded `.grib2` files are skipped during upload.
+The download is too slow for the daily routine, so it is not part of `daily_download2.0.yml`. It runs in its
+own workflow, `.github/workflows/medium_range_download.yml`, every day at 01:15 UTC (or by hand with
+`workflow_dispatch`, optionally with a date and `force`). That workflow file must be on `main` for the schedule to
+fire, but it checks out the `medium_range_dwnld` branch (`CODE_BRANCH`) and runs `download_medium_range.py` from
+there, for the ECMWF date two days before the run date (the same `data/<date>/` folder as the daily S2S stores).
+It uploads each finished store (one with a `.download_complete` marker) to
+`gs://africa-forecasting-data/data/<date>/`, and skips the run if the ensemble store is already in the bucket.
 
-The stores exist only for dates on which this workflow step has run.
+The stores exist only for dates on which this workflow has run.
 
 The daily plot `weekly_medium_range_precip.png` is unrelated to these stores. `plot_s2s.py` makes it from
 `medium_range_precip.zarr`, which `download_s2s.py` builds from the 0.25° IFS ensemble.

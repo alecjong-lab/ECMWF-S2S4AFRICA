@@ -12,9 +12,12 @@ the Jupyter notebook. See `MEDIUM_RANGE_README.md` for details.
 - Writes `data/<date>/medium_range_precip_01.zarr` (deterministic forecast, member 0)
 - Writes `data/<date>/medium_range_ensemble_precip_01.zarr` (member 0 + 50 perturbed members)
 
+### `.github/workflows/medium_range_download.yml` (new, also on `main`)
+- Daily at 01:15 UTC, separate from `daily_download2.0.yml` because the download is too slow for it
+- Checks out `medium_range_dwnld`, runs `download_medium_range.py` and uploads the finished stores to the bucket
+
 ### `.github/workflows/daily_download2.0.yml`
-- New step "Download medium-range precipitation (0.1 degree)" before "Fetch forecast" (`continue-on-error: true`)
-- The upload step skips `.grib2` files
+- Unchanged from `main`: it does not download the 0.1 degree data
 
 ### `.gitignore`
 - Ignores the global GRIB2 test file in `data/medium_range_test_2026-11-23/`
