@@ -63,6 +63,13 @@ jobs:
       BOUNDING_BOX: "22.5,-21,-34.5,55.5"
 
     steps:
+      - name: Debug trigger
+        run: |
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Scheduled time: ${{ github.event.schedule }}"
+          echo "UTC execution time:"
+          date -u
+    
       - name: Resolve ECMWF date
         id: dates
         env:
