@@ -1,21 +1,24 @@
 """
 Keeps extending a daily IMERG Late precipitation archive on the 1.5 degree S2S
-grid, 15S-15N: the observed record the precip-mjo-filter skill (chc-skills) reads
+grid, 30S-30N: the observed record the tropical-wave-filter skill (chc-skills) reads
 for its climatology and as the ~2 years of lead-in padded in front of a forecast.
 
 Source: NASA IMERG Late V07 from dynamical.org (nasa-imerg-analysis-late, public,
 no credentials), half-hourly at 0.1 degree, about half a day behind real time.
 It is stored in 30-day chunks, so a daily top-up of one day downloads the same
-tropical chunks (up to ~1 GB late in a chunk) as a top-up of the whole chunk.
+tropical chunks (up to ~2 GB late in a chunk) as a top-up of the whole chunk.
 
     python imerg_archive.py                                       # daily: extend to the last complete day
-    python imerg_archive.py --start 2016-01-01 --end 2016-12-31   # (re)build a period, ~1 GB per 30 days
+    python imerg_archive.py --start 2016-01-01 --end 2016-12-31   # (re)build a period, ~2 GB per 30 days
 
 Writes one file per year, <IMERG_OBS_DIR>/imerg_late_<YYYY>.nc (default imerg_obs/),
 holding `precip` (time, latitude, longitude) in mm day-1: the mean of the 48
 half-hours starting 00 UTC, area-averaged with exact cell overlaps (latitude
--15..15, longitude -180..178.5). Keep the file names, the variable, its units and
-the grid: the skill checks them.
+-30..30, longitude -180..178.5). Keep the file names, the variable, its units and
+the grid: the skill checks them. The skill reads the latitudes it needs (its
+--lat-max), so it also still reads the older 15S-15N files for --lat-max 15 or less.
+The grid was widened from 15S-15N on 2026-12-21; a year file on another grid is
+never merged into: rebuild the whole year with --start/--end into an empty folder.
 
 Days already in the archive are never read again, so a day is only stored once it
 is complete: 48 half-hours with data and no missing cell. The archive stops at the
@@ -48,7 +51,7 @@ GRACE_DAYS = 7
 OUT_DIR = os.environ.get("IMERG_OBS_DIR", "imerg_obs")
 
 RES = 1.5
-LATS = np.linspace(-15, 15, 21)
+LATS = np.linspace(-30, 30, 41)
 LONS = np.arange(-180, 180, RES)
 
 
@@ -160,7 +163,9 @@ def write_days(days, precip):
         with xr.open_dataset(path) as old:
             old = old.load()
         if not (np.array_equal(old.latitude, LATS) and np.array_equal(old.longitude, LONS)):
-            sys.exit(f"{path} is on another grid; not touching it")
+            sys.exit(f"{path} is on another grid ({old.latitude.size} latitudes, "
+                     f"{float(old.latitude.min()):g}..{float(old.latitude.max()):g}); not touching it. "
+                     "Rebuild the year into an empty IMERG_OBS_DIR with --start/--end")
         new = xr.concat([old, new], dim="time").sortby("time")
         new = new.isel(time=~new.get_index("time").duplicated(keep="last"))
     new.precip.attrs = {

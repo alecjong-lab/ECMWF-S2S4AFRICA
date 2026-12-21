@@ -934,12 +934,12 @@ jobs:
         env:
           FORECAST_04DEG_URL: ${{ secrets.FORECAST_04DEG_URL }}
 
-  # Daily IMERG Late rainfall on the 1.5 degree grid, 15S-15N, in the public
-  # gs://${BUCKET}/imerg/ (read by the precip-mjo-filter skill in chc-skills):
+  # Daily IMERG Late rainfall on the 1.5 degree grid, 30S-30N, in the public
+  # gs://${BUCKET}/imerg/ (read by the tropical-wave-filter skill in chc-skills):
   # pull the yearly files, append the days that are complete on dynamical.org
   # (imerg_archive.py; about two days behind the run) and push the changed files
   # back. Date-independent and idempotent: a missed day is picked up by the next
-  # run. A job of its own because one day costs up to ~1 GB of download (30-day
+  # run. A job of its own because one day costs up to ~2 GB of download (30-day
   # chunks): nothing waits for it, and a failure never holds up the plots or the
   # email (it still shows as a failed step in the Daily Run Monitor).
   imerg-archive:
