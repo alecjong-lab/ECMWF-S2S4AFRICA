@@ -1,0 +1,13 @@
+# Domain-wide — 2026-12-21
+
+- [daily_downscaled_kenya.tif](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya.tif)
+- [downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/geotifs_kenya/downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif)
+- [downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.bil](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/geotifs_kenya/downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.bil)
+- [downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.bil.aux.xml](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/geotifs_kenya/downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.bil.aux.xml)
+- [downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.hdr](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/geotifs_kenya/downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.hdr)
+- [downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.prj](https://storage.googleapis.com/africa-forecasting-data/data/2026-12-21/geotifs_kenya/downscaled_rainfall_forecast_init_2026-12-21_December_Dekad3.tif.prj)
+- **CE_Kenya_dwnscaled_timeseries_daily.zarr** — [browse](https://console.cloud.google.com/storage/browser/africa-forecasting-data/data/2026-12-21/CE_Kenya_dwnscaled_timeseries_daily.zarr) · `gs://africa-forecasting-data/data/2026-12-21/CE_Kenya_dwnscaled_timeseries_daily.zarr`
+- **daily_downscaled_kenya.zarr** — [browse](https://console.cloud.google.com/storage/browser/africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya.zarr) · `gs://africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya.zarr`
+- **daily_downscaled_kenya_members.zarr** — [browse](https://console.cloud.google.com/storage/browser/africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya_members.zarr) · `gs://africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya_members.zarr`
+- **daily_downscaled_kenya_members_onset.zarr** — [browse](https://console.cloud.google.com/storage/browser/africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya_members_onset.zarr) · `gs://africa-forecasting-data/data/2026-12-21/daily_downscaled_kenya_members_onset.zarr`
+- **data_weekly_Kenya_downscaled.zarr** — [browse](https://console.cloud.google.com/storage/browser/africa-forecasting-data/data/2026-12-21/data_weekly_Kenya_downscaled.zarr) · `gs://africa-forecasting-data/data/2026-12-21/data_weekly_Kenya_downscaled.zarr`
