@@ -26,6 +26,16 @@ first day that is not, and the next run retries it. A day still incomplete after
 GRACE_DAYS is a real gap: it is stored from what there is (cells with fewer than 40
 valid half-hours are NaN, which the skill interpolates in time).
 
+IMERG Late has occasional retrieval spikes: daily means of 900-3400 mm on the 1.5
+degree grid, impossible over a cell that size (the worst, 2024-10-17..31, over the
+Indian Ocean, the Caribbean and Arabia). A cell whose daily mean is above MAX_RATE
+(500 mm day-1) is stored as NaN, like a cell with too few half-hours, and each run
+names the days it masked. The mask is applied when a file is written, after the
+completeness check, so a spike never holds a day back. --remask rewrites every year
+file already in the folder with the mask applied, downloading nothing; run it once
+after changing MAX_RATE, then push the files. The skill applies the same 500 mm day-1
+mask to what it reads (older unmasked copies, days it reads from dynamical.org).
+
 The archive is kept in the public gs://africa-forecasting-data/imerg/: the
 imerg-archive job of daily_download2.0.yml pulls it into imerg_obs/, runs this
 script and pushes the changed files back.
@@ -47,6 +57,7 @@ VARIABLE = "precipitation_surface"
 STEPS_PER_DAY = 48
 MIN_VALID = 40      # half-hours a cell needs in a day
 GRACE_DAYS = 7
+MAX_RATE = 500.0    # mm day-1; a 1.5 degree daily mean above this is a retrieval spike, stored as NaN
 
 OUT_DIR = os.environ.get("IMERG_OBS_DIR", "imerg_obs")
 
@@ -154,26 +165,39 @@ def archived_days():
     return pd.DatetimeIndex(sorted(days))
 
 
-def write_days(days, precip):
-    """Merge days (all in one year) into that year's file, atomically."""
-    new = xr.Dataset({"precip": (("time", "latitude", "longitude"), precip)},
-                     coords={"time": days, "latitude": LATS, "longitude": LONS})
-    path = year_path(days[0].year)
-    if os.path.exists(path):
-        with xr.open_dataset(path) as old:
-            old = old.load()
-        if not (np.array_equal(old.latitude, LATS) and np.array_equal(old.longitude, LONS)):
-            sys.exit(f"{path} is on another grid ({old.latitude.size} latitudes, "
-                     f"{float(old.latitude.min()):g}..{float(old.latitude.max()):g}); not touching it. "
-                     "Rebuild the year into an empty IMERG_OBS_DIR with --start/--end")
-        new = xr.concat([old, new], dim="time").sortby("time")
-        new = new.isel(time=~new.get_index("time").duplicated(keep="last"))
+def read_year(path):
+    """One year file, loaded; a file on another grid stops the run."""
+    with xr.open_dataset(path) as ds:
+        ds = ds.load()
+    if not (np.array_equal(ds.latitude, LATS) and np.array_equal(ds.longitude, LONS)):
+        sys.exit(f"{path} is on another grid ({ds.latitude.size} latitudes, "
+                 f"{float(ds.latitude.min()):g}..{float(ds.latitude.max()):g}); not touching it. "
+                 "Rebuild the year into an empty IMERG_OBS_DIR with --start/--end")
+    return ds
+
+
+def mask_spikes(ds, path):
+    """ds with precip above MAX_RATE set to NaN, naming the days that had any."""
+    spikes = ds.precip > MAX_RATE
+    hit = spikes.any(("latitude", "longitude")).values
+    if hit.any():
+        days = ds.get_index("time")[hit]
+        print(f"::warning::{path}: {int(spikes.sum())} cells above {MAX_RATE:g} mm day-1 (IMERG Late "
+              f"retrieval spikes) stored as NaN, on {', '.join(f'{d:%Y-%m-%d}' for d in days)}", flush=True)
+        ds["precip"] = ds.precip.where(~spikes)
+    return ds
+
+
+def save(ds, path):
+    """Write one year file atomically, spikes masked, with the archive's attributes."""
+    new = mask_spikes(ds, path)
     new.precip.attrs = {
         "units": "mm day-1",
         "long_name": "Precipitation rate, daily mean of the 48 half-hours starting 00 UTC",
         "comment": f"NASA IMERG Late V07 (precipitation_surface), daily mean with at least {MIN_VALID} valid "
                    "half-hours, area-averaged from 0.1 degree onto the 1.5 degree grid with exact overlap "
-                   "weights; NaN where a cell has too few valid half-hours",
+                   "weights; NaN where a cell has too few valid half-hours or its daily mean is above "
+                   f"{MAX_RATE:g} mm day-1 (an IMERG Late retrieval spike)",
     }
     new.latitude.attrs = {"units": "degrees_north", "standard_name": "latitude"}
     new.longitude.attrs = {"units": "degrees_east", "standard_name": "longitude"}
@@ -188,7 +212,30 @@ def write_days(days, precip):
         "time": {"units": "days since 1970-01-01", "calendar": "standard", "dtype": "int64"},
     })
     os.replace(tmp, path)
+
+
+def write_days(days, precip):
+    """Merge days (all in one year) into that year's file."""
+    new = xr.Dataset({"precip": (("time", "latitude", "longitude"), precip)},
+                     coords={"time": days, "latitude": LATS, "longitude": LONS})
+    path = year_path(days[0].year)
+    if os.path.exists(path):
+        new = xr.concat([read_year(path), new], dim="time").sortby("time")
+        new = new.isel(time=~new.get_index("time").duplicated(keep="last"))
+    save(new, path)
     print(f"  wrote {days[0]:%Y-%m-%d} .. {days[-1]:%Y-%m-%d} ({len(days)} days) to {path}", flush=True)
+
+
+def remask():
+    """Rewrite every year file in OUT_DIR with the MAX_RATE mask applied."""
+    names = sorted(os.listdir(OUT_DIR)) if os.path.isdir(OUT_DIR) else []
+    names = [f for f in names if f.startswith("imerg_late_") and f.endswith(".nc")]
+    if not names:
+        sys.exit(f"{OUT_DIR}/ holds no imerg_late_<YYYY>.nc files to remask")
+    for name in names:
+        path = os.path.join(OUT_DIR, name)
+        save(read_year(path), path)
+        print(f"  remasked {path}", flush=True)
 
 
 def usable(day, half_hours, field, newest):
@@ -209,7 +256,15 @@ def main():
     parser.add_argument("--start", help="first day YYYY-MM-DD (default: day after the archive's last day)")
     parser.add_argument("--end", help="last day YYYY-MM-DD (default: last day complete on the time axis)")
     parser.add_argument("--workers", type=int, default=4, help="parallel reads (~1 GB of memory each)")
+    parser.add_argument("--remask", action="store_true",
+                        help=f"rewrite the year files in the folder with values above {MAX_RATE:g} mm day-1 "
+                             "masked, downloading nothing")
     args = parser.parse_args()
+    if args.remask:
+        if args.start or args.end:
+            parser.error("--remask rewrites the files already there; it takes no --start/--end")
+        remask()
+        return
 
     have = archived_days()
     if args.start:
